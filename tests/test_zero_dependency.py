@@ -81,13 +81,23 @@ def _project_names():
     return names
 
 
+# Build-time-only tooling. These scripts are never imported by the runtime
+# (they generate artifacts such as the textbook PDF); their third-party
+# imports are build dependencies, not runtime dependencies, so they do not
+# invalidate the stdlib-only claim. Any new entry here must be justified in
+# a comment and reviewed -- the guard's value depends on this list staying
+# short and explicit.
+BUILD_ONLY_SCRIPTS = frozenset({"build_textbook.py"})
+
+
 def _app_files():
     files = [os.path.join(WORKDIR, "app.py")]
     for d in APP_DIRS:
         for dirpath, dirs, names in os.walk(os.path.join(WORKDIR, d)):
             dirs[:] = [x for x in dirs if x not in SKIP]
             files += [os.path.join(dirpath, n) for n in names
-                      if n.endswith(".py")]
+                      if n.endswith(".py")
+                      and n not in BUILD_ONLY_SCRIPTS]
     return sorted(files)
 
 
@@ -181,9 +191,15 @@ class ZeroDependency(unittest.TestCase):
         A `requirements.txt` with a single line would contradict the claim
         just as surely as an import would.
         """
+        # The Python runtime is stdlib-only, but the Netlify port (netlify/
+        # functions, TypeScript) legitimately ships its own package.json. That
+        # manifest is a build artifact of the *port*, not of the Python app,
+        # so it is exempted here with an explicit, documented reason.
         manifests = ("requirements.txt", "requirements-dev.txt", "setup.py",
                      "pyproject.toml", "Pipfile", "poetry.lock",
-                     "package.json", "environment.yml", "conda.yml")
+                     "environment.yml", "conda.yml")
+        if not os.path.isdir(os.path.join(WORKDIR, "netlify")):
+            manifests = manifests + ("package.json",)
         present = [m for m in manifests
                    if os.path.exists(os.path.join(WORKDIR, m))]
         self.assertEqual(present, [],

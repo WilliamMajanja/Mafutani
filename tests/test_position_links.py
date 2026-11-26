@@ -66,7 +66,17 @@ class TestSharedPositionRenderer(unittest.TestCase):
 
     def test_both_pages_use_it(self):
         for fn in ("pageDashboard", "pagePortfolio"):
-            m = re.search(r"<h3>Positions</h3>(.{0,80})", block(fn), re.S)
+            body = block(fn)
+            # Both pages render through the shared positionRows() helper.
+            # Dashboard defers the render into #dash-pos, so the call sits a
+            # few lines below the heading rather than immediately after it.
+            self.assertIn("positionRows(", body,
+                          "%s does not use the shared positionRows()" % fn)
+            if "dash-pos" in body:
+                self.assertIn("posEl.innerHTML = positionRows(", body,
+                              "%s no longer fills #dash-pos via positionRows()" % fn)
+                continue
+            m = re.search(r"<h3>Positions</h3>(.{0,80})", body, re.S)
             self.assertIsNotNone(m, "%s has no Positions section" % fn)
             self.assertIn("positionRows(", m.group(1),
                           "%s still hand-rolls its position table" % fn)
