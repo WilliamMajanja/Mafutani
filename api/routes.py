@@ -5499,7 +5499,8 @@ class Router:
             secret = str(os.environ.get("MAFUTANI_DARAJA_CALLBACK_SECRET", "") or "")
             if secret:
                 got = str(h.headers.get("X-Callback-Secret") or h.headers.get("x-callback-secret") or "")
-                if got != secret:
+                import hmac as _hmac
+                if not _hmac.compare_digest(got.encode("utf-8"), secret.encode("utf-8")):
                     return _send_json(h, {"ok": False, "error": "callback not accepted"}, status=403)
             body, err = _read_json(h)
             if err and body is None:

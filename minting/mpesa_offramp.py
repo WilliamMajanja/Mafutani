@@ -113,7 +113,8 @@ def ensure_schema(conn):
     # idempotency (best-effort; prevents accidental duplicate user submissions)
     try:
         cols = [r[1] for r in conn.execute("PRAGMA table_info(mft_mpesa_requests)").fetchall()]
-        for col, ddl in [("idempotency_key","TEXT NOT NULL DEFAULT ''"), ("approved_by","INTEGER"), ("approved_at","INTEGER"), ("approval_note","TEXT NOT NULL DEFAULT ''")]:
+        for col, ddl in [("idempotency_key","TEXT NOT NULL DEFAULT ''"), ("approved_by","INTEGER"), ("approved_at","INTEGER"), ("approval_note","TEXT NOT NULL DEFAULT ''"),
+                         ("reconcile_status","TEXT NOT NULL DEFAULT 'none'")]:
             if col not in cols:
                 conn.execute("ALTER TABLE mft_mpesa_requests ADD COLUMN %s %s" % (col, ddl))
         conn.execute("CREATE INDEX IF NOT EXISTS idx_mft_mpesa_idem ON mft_mpesa_requests(user_id, idempotency_key)")
@@ -363,6 +364,19 @@ def record_callback(conn, payload, path="", remote_note=""):
             (conv, orig)).fetchone()
         if row:
             matched = int(row["id"] if hasattr(row,"keys") else row[0])
+
+    # Idempotency: a retried callback with the same conversation/result is not
+    # a new event. Return the existing record instead of duplicating it.
+    if conv or orig:
+        existing = conn.execute(
+            "SELECT id FROM mft_daraja_callbacks WHERE conversation_id=? AND originator_conversation_id=? AND result_code=? ORDER BY id DESC LIMIT 1",
+            (conv[:120], orig[:120], str(result)[:40])).fetchone()
+        if existing:
+            eid = int(existing["id"] if hasattr(existing, "keys") else existing[0])
+            return {"ok": True, "callback_id": eid, "matched_request_id": matched,
+                    "duplicate": True,
+                    "disclaimer": "Duplicate callback (idempotent). Reconciliation only; not settlement; authenticity not verified."}
+
     now = int(time.time())
     cur = conn.execute(
         "INSERT INTO mft_daraja_callbacks(received_at,path,remote_note,payload_json,conversation_id,originator_conversation_id,result_code,matched_request_id,reconcile_status,note) "
@@ -370,8 +384,18 @@ def record_callback(conn, payload, path="", remote_note=""):
         (now, str(path or "")[:200], str(remote_note or "")[:200], raw, conv[:120], orig[:120], str(result)[:40], matched,
          "matched" if matched else "received",
          "Callback stored for reconciliation. Authenticity NOT verified. Acceptance/result is NOT settlement."))
+    # Reconciliation state machine: a callback is evidence for operator review,
+    # never an automatic settlement. Mark the matched request as having a
+    # callback received, but leave its status (pending/submitted/etc.) intact.
+    if matched is not None:
+        try:
+            conn.execute("UPDATE mft_mpesa_requests SET reconcile_status=?, updated_at=? WHERE id=?",
+                         ("callback_received", now, matched))
+        except Exception:
+            pass
     conn.commit()
     return {"ok": True, "callback_id": cur.lastrowid, "matched_request_id": matched,
+            "duplicate": False,
             "disclaimer": "Callback stored for reconciliation only. Authenticity not verified; not settlement; not compliance-certified."}
 
 
