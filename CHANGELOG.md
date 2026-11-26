@@ -8,6 +8,18 @@ added when release discipline is established.
 
 ## [Unreleased]
 
+### Security (hardening batch, from internal audit 2026-11-09; not a certification)
+- `app.py`: static file serving now resolves symlinks via `realpath` and requires the resolved path to stay inside the web root; response `Content-Type` stripped of CR/LF (header-injection guard).
+- `api/routes.py`: `_redirect` strips CR/LF from `Location` and all extra headers.
+- `brokers/base.py`/`registry.py`: credential fingerprint keyed with HMAC-SHA-256 (was unsalted SHA-256).
+- `core/i18n.py`: locale subtag validated as a bare 2-3 letter tag before it becomes a filename (path-traversal guard).
+- `core/logsafe.py`: otpauth secret redaction rewritten as a linear scan (was a quadratic-backtracking regex).
+- `data/cot.py`, `data/fred.py`: report/series ids validated against strict regexes before use in cache paths.
+- `data/proxy.py`: TLS minimum pinned to TLSv1.2 for venue traffic.
+- `netlify/functions/lib/news.ts`: `&amp;` decoded last to avoid double-decoding.
+- `web/app.js`: router uses own-property lookup so hash-derived keys can't resolve to inherited `Function` properties.
+- Test repairs: `scripts/build_textbook.py` (reportlab) exempted from the zero-dependency sweep as build-only tooling; macro-regime seed dates made relative to today; shared `positionRows` assertion updated for the deferred Dashboard render. `data/wallets/*.journal` gitignored (wallet state).
+
 ### Added (caveat delivery + land/record anchors; experimental/unaudited)
 - **Caveat delivery surfaces:** explicit experimental/unaudited and “not hardened/certified for all industries or disciplines” warnings across startup banner, `README.md`, `SECURITY.md`, `docs/POLICIES.md`, `/api/policies`, admin readiness, chain/off-ramp/wallet responses, and web UI (policies/chain/desktop).
 - **CPIP/external ref policy reinforcement:** report-only; **no safe auto-update/auto-apply** (intentionally excluded). Manual security review required. No replacement for audits/formal/threat modeling/adversarial/fuzz/fork-stall testing/vetted standardized PQC migration with versioned test vectors/operator controls.

@@ -4080,7 +4080,10 @@
     // Require session for app pages: probe entitlements lazily.
     (state.me ? Promise.resolve(state.me) : refreshMe()).then(function (me) {
       if (!me) { location.hash = "#/login"; pageLogin(); return; }
-      (routes[h] || pageDashboard)();
+      // Own-property lookup only: hash-derived keys must never fall
+      // through to inherited Function properties (e.g. "constructor").
+      var page = Object.prototype.hasOwnProperty.call(routes, h) ? routes[h] : null;
+      (page || pageDashboard)();
     });
   }
 

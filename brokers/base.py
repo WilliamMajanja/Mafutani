@@ -110,10 +110,14 @@ class Credentials:
         self._passphrase = str(passphrase or "")
         self._extra = dict(extra or {})
         # Derived, non-reversible, truncated: identifies the key without
-        # disclosing it.
+        # disclosing it. Keyed with HMAC-SHA-256 rather than a bare digest
+        # so the key material is never hashed with an unsalted fast hash.
         import hashlib
+        import hmac
         blob = "\x00".join([self._api_key, self._secret, self._passphrase])
-        self._fingerprint = hashlib.sha256(blob.encode()).hexdigest()[:12]
+        digest = hmac.new(b"mafutani.credential-fingerprint.v1",
+                          blob.encode("utf-8"), hashlib.sha256).hexdigest()
+        self._fingerprint = digest[:12]
 
     @classmethod
     def from_env(cls, prefix="BROKER_"):

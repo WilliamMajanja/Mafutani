@@ -79,6 +79,11 @@ def negotiate(accept_language=None, requested=None, user_locale=None, supported=
 
 def _load_catalog(locale):
     loc = normalize_locale(locale).split("-")[0].lower()
+    # Only a bare language subtag may become a filename. Anything else
+    # (paths, `..`, empty, mixed scripts) falls back to the default so a
+    # hostile Accept-Language value can never reach a file path.
+    if not re.fullmatch(r"[a-z]{2,3}", loc):
+        loc = DEFAULT_LOCALE
     if loc in _CACHE:
         return _CACHE[loc]
     path = os.path.join(_LOCALE_DIR, loc + ".json")

@@ -70,6 +70,7 @@ Where it refuses
 
 import csv
 import io
+import re
 import ssl
 import time
 import urllib.error
@@ -202,6 +203,12 @@ def _http(url):
 
 def _cache_path(cache_dir, report):
     import os
+    # Report ids are fixed, lowercase keys of REPORTS/HIST_TEMPLATES. Only
+    # such a bare token may become part of a filename -- anything else
+    # (slashes, `..`, whitespace) cannot reach a cache path.
+    if not isinstance(report, str) or not re.fullmatch(r"[a-z0-9_]{1,32}",
+                                                       report):
+        raise CotError("invalid report id for cache path: %r" % (report,))
     return os.path.join(cache_dir, "cot_%s.txt" % report)
 
 
@@ -214,9 +221,10 @@ def fetch_weekly(report, cache_dir=None, max_age=3600):
     Cached bytes are reused while younger than `max_age`.
     """
     import os
-    spec = REPORTS.get(report)
-    if spec is None:
+    report = str(report or "").strip().lower()
+    if report not in REPORTS:
         raise CotError("unknown report: %r" % (report,))
+    spec = REPORTS[report]
     url = BASE + spec["weekly"]
     now = int(time.time())
 
@@ -250,6 +258,7 @@ def fetch_weekly(report, cache_dir=None, max_age=3600):
 def fetch_historical(report, year, cache_dir=None, max_age=86400 * 30):
     """Fetch one annual archive zip. Returns (text, meta)."""
     import os
+    report = str(report or "").strip().lower()
     if report not in HIST_TEMPLATES:
         raise CotError("unknown report: %r" % (report,))
     year = int(year)

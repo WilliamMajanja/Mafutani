@@ -38,6 +38,7 @@ import datetime
 import io
 import json
 import os
+import re
 import ssl
 import urllib.error
 import urllib.parse
@@ -207,13 +208,21 @@ def fetch_series(series_id, start=None, end=None, cache_dir=None,
     if not sid:
         out["error"] = "no series id"
         return out
+    # FRED series ids are uppercase alphanumerics only. Rejecting anything
+    # else also keeps `sid` out of file paths below (no separators, no `..`).
+    if not re.fullmatch(r"[A-Z0-9]{1,64}", sid):
+        out["error"] = "invalid series id"
+        return out
     url = CSV_URL + "?" + urllib.parse.urlencode({"id": sid})
     out["url"] = url
 
     cache_path = None
     if cache_dir:
         os.makedirs(cache_dir, exist_ok=True)
-        cache_path = os.path.join(cache_dir, "fred_%s.json" % sid)
+        # basename() is belt-and-braces: `sid` was validated above, but the
+        # cache filename must stay a bare name no matter what reaches it.
+        cache_path = os.path.join(cache_dir,
+                                  "fred_%s.json" % os.path.basename(sid))
         try:
             if max_age > 0 and (os.path.getmtime(cache_path) >
                                  __import__("time").time() - max_age):

@@ -165,14 +165,16 @@ def credential_status(name):
     Reports only whether credentials are present, which env prefix they
     came from, and a non-reversible fingerprint -- enough for an operator
     to confirm *which* key is wired up without the value ever leaving the
-    process. `fingerprint()` is a truncated SHA-256, not the key.
+    process. `fingerprint()` is a truncated keyed hash (HMAC-SHA-256), not
+    the key.
     """
     creds = resolve_credentials(name)
     return {
         "venue": str(name),
         "configured": creds is not None,
         "env_prefix": env_prefix_for(name),
-        # Truncated SHA-256 of the key material; identifies, never discloses.
+        # Truncated keyed hash of the key material; identifies, never
+        # discloses.
         "fingerprint": creds.fingerprint() if creds is not None else None,
         "has_api_key": bool(creds and creds.get("api_key")),
         "has_secret": bool(creds and creds.get("secret")),

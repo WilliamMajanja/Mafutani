@@ -525,6 +525,9 @@ def _redirect(handler, location, extra_headers=None):
         target = redact_path(str(location or "/"))
     except Exception:
         target = "/"
+    # A Location/header value must never carry CR or LF: redact_path keeps
+    # non-sensitive text verbatim, so strip any line breaks here.
+    target = target.replace("\r", "").replace("\n", "")
     if not target.startswith("/") or target.startswith("//"):
         target = "/"
     if isinstance(extra_headers, dict):
@@ -541,7 +544,8 @@ def _redirect(handler, location, extra_headers=None):
         handler.send_header("Cache-Control", "no-store")
         handler.send_header("Referrer-Policy", "no-referrer")
         for k, v in pairs:
-            handler.send_header(str(k), str(v))
+            handler.send_header(str(k).replace("\r", "").replace("\n", ""),
+                                str(v).replace("\r", "").replace("\n", ""))
         handler.end_headers()
     except Exception as e:
         # Do not swallow silently: an exception before end_headers() means
@@ -1698,6 +1702,52 @@ def _dispatch_order(conn, ud, proposal, mode):
            {"order_id": oid, "order": order,
             "agent": getattr(proposal, "agent_id", "")})
     return {"ok": True, "id": oid}
+
+
+def _validate_peer_url(peer):
+    """Validate a peer URL before an admin triggers a sync pull.
+
+    Returns (ok, reason). Restricts the scheme to http/https, requires a
+    hostname, and — unless the operator explicitly opts in via
+    MAFUTANI_SYNC_ALLOW_PRIVATE=1 — refuses loopback/link-local/private
+    targets to reduce SSRF exposure. An optional allowlist
+    (MAFUTANI_SYNC_PEER_ALLOWLIST, comma-separated hosts) further restricts
+    the destination when set. Peers are still treated as untrusted.
+    """
+    import os
+    import ipaddress
+    import urllib.parse
+    try:
+        p = urllib.parse.urlsplit(str(peer or "").strip())
+    except Exception:
+        return False, "invalid peer URL"
+    if p.scheme not in ("http", "https"):
+        return False, "peer URL must be http(s)"
+    if not p.hostname:
+        return False, "peer URL requires a host"
+    host = p.hostname.lower()
+    allowlist = os.environ.get("MAFUTANI_SYNC_PEER_ALLOWLIST") or ""
+    if allowlist:
+        allowed = {x.strip().lower() for x in allowlist.split(",") if x.strip()}
+        if host not in allowed:
+            return False, "peer host not in MAFUTANI_SYNC_PEER_ALLOWLIST"
+    # Resolve the host to an IP and block private/loopback/link-local unless
+    # the operator has explicitly opted in. DNS failure is treated as blocked.
+    try:
+        import socket
+        infos = socket.getaddrinfo(host, None)
+    except Exception:
+        return False, "peer host could not be resolved"
+    if os.environ.get("MAFUTANI_SYNC_ALLOW_PRIVATE") != "1":
+        for info in infos:
+            try:
+                ip = ipaddress.ip_address(info[4][0])
+            except Exception:
+                continue
+            if (ip.is_loopback or ip.is_private or ip.is_link_local
+                    or ip.is_reserved or ip.is_multicast):
+                return False, "peer resolves to a non-public address (set MAFUTANI_SYNC_ALLOW_PRIVATE=1 to override)"
+    return True, ""
 
 
 class Router:
@@ -5715,6 +5765,9 @@ class Router:
             return _err(h, "set confirm=true: sync pull fetches and imports peer blocks (validated, tip-append); treat peers as untrusted", 400)
         peer = body.get("peer") or body.get("url")
         if not peer: return _err(h, "peer URL required", 400)
+        peer = str(peer).strip()
+        ok, reason = _validate_peer_url(peer)
+        if not ok: return _err(h, "peer URL rejected: %s" % reason, 400)
         try:
             res = self._pinet_node().pull(peer, max_blocks=int(body.get("max_blocks") or 100))
             ud = _row_to_dict(user)

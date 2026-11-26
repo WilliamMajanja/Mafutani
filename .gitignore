@@ -40,6 +40,7 @@ env/
 *\tmp\mt5build-*
 *mt5build-*
 data/wallets/*.json
+data/wallets/*.journal
 data/wallets/*seed*.json
 
 # Node / Netlify

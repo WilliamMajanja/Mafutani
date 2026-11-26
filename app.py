@@ -467,10 +467,15 @@ class Handler(BaseHTTPRequestHandler):
         rel = urllib.parse.unquote(path)
         if rel == "/":
             rel = "/index.html"
-        # block traversal
-        safe = os.path.normpath(rel).lstrip("/")
-        fpath = os.path.join(WEB_DIR, safe)
-        if not os.path.abspath(fpath).startswith(os.path.abspath(WEB_DIR)):
+        # Block traversal: resolve every component (including `..` and any
+        # symlinks under the web root) and require the result to stay
+        # inside WEB_DIR before the path is ever touched.
+        webroot = os.path.realpath(WEB_DIR)
+        try:
+            fpath = os.path.realpath(os.path.join(webroot, rel.lstrip("/")))
+        except (ValueError, OSError):
+            return self._send_json({"error": "forbidden"}, 403)
+        if fpath != webroot and not fpath.startswith(webroot + os.sep):
             return self._send_json({"error": "forbidden"}, 403)
         if os.path.isdir(fpath):
             fpath = os.path.join(fpath, "index.html")
@@ -484,6 +489,9 @@ class Handler(BaseHTTPRequestHandler):
         ext = os.path.splitext(fpath)[1].lower()
         ctype = MIME_OVERRIDES.get(ext) or mimetypes.guess_type(fpath)[0] or \
             "application/octet-stream"
+        # Header values must never carry a line break: strip CR/LF so a
+        # crafted extension cannot smuggle extra headers into a response.
+        ctype = ctype.replace("\r", " ").replace("\n", " ")
         try:
             with open(fpath, "rb") as f:
                 body = f.read()

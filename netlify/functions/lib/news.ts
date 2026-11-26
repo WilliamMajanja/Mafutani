@@ -8,14 +8,16 @@
 const CACHE_SECONDS = 10 * 60;
 
 function decodeEntities(s: string): string {
+  // `&amp;` is decoded LAST so a double-encoded entity such as
+  // `&amp;lt;` decodes once (to the literal `&lt;`) instead of twice.
   return s
     .replace(/<!\[CDATA\[(.*?)\]\]>/gs, "$1")
-    .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
-    .replace(/&#x27;/g, "'");
+    .replace(/&#x27;/g, "'")
+    .replace(/&amp;/g, "&");
 }
 
 function tag(xml: string, name: string): string {

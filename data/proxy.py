@@ -303,6 +303,10 @@ def open_tunnel(host, port, timeout=10, proxy=None, use_tls=True):
                 type(e).__name__, e))
     if use_tls:
         ctx = ssl.create_default_context()
+        # create_default_context() already picks TLSv1.2+, CERT_REQUIRED and
+        # hostname checking; state the floor explicitly so a future edit
+        # cannot silently downgrade venue traffic to an older protocol.
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         sock = ctx.wrap_socket(sock, server_hostname=host)
     return sock
 

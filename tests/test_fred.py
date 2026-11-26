@@ -401,9 +401,9 @@ class TestNoNonStdlibImports(unittest.TestCase):
         path = os.path.join(ROOT, "data", "fred.py")
         with open(path, encoding="utf-8") as f:
             tree = ast.parse(f.read())
-        allowed = {"csv", "io", "json", "os", "ssl", "urllib", "datetime",
-                   "time", "datetime", "urllib.error", "urllib.parse",
-                   "urllib.request", "__future__"}
+        allowed = {"csv", "io", "json", "os", "re", "ssl", "urllib",
+                   "datetime", "time", "datetime", "urllib.error",
+                   "urllib.parse", "urllib.request", "__future__"}
         found = set()
         for n in ast.walk(tree):
             if isinstance(n, ast.Import):

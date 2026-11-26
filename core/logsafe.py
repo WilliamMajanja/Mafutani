@@ -56,8 +56,59 @@ _AUTH_RE = re.compile(
     r"\b(?P<scheme>Bearer|Basic|Token)\s+(?P<val>[A-Za-z0-9._\-+/=]{8,})",
     re.IGNORECASE)
 
-# otpauth:// URIs embed the TOTP secret as `secret=`.
-_OTPAUTH_RE = re.compile(r"(otpauth://[^\s]*?secret=)([A-Z2-7]+)", re.IGNORECASE)
+# otpauth:// URIs embed the TOTP secret as `secret=`. The previous regex
+# (`otpauth://[^\s]*?secret=`) could backtrack quadratically on long
+# unbroken inputs, and a logging path must never kill a request -- the
+# redaction below is a linear find()-based scan instead.
+_OTPAUTH_CHARS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz234567")
+
+
+def _redact_otpauth(text):
+    """Mask the `secret=` value inside every `otpauth://` URI in `text`.
+
+    Equivalent to the retired `_OTPAUTH_RE.sub(...)`: case-insensitive on
+    both the marker and the field name, the URI ends at the first
+    whitespace, and an empty `secret=` is skipped in favour of a later one
+    inside the same URI (as the lazy regex did).
+    """
+    if "otpauth://" not in text.lower():
+        return text
+    low = text.lower()
+    out = []
+    pos = 0
+    while True:
+        i = low.find("otpauth://", pos)
+        if i < 0:
+            break
+        # The URI runs to the next whitespace; never scan past it.
+        end = len(text)
+        for j in range(i, end):
+            if text[j].isspace():
+                end = j
+                break
+        k = i
+        found = False
+        while not found:
+            k = low.find("secret=", k, end)
+            if k < 0:
+                # URI has no redactable secret: emit it verbatim and move on.
+                out.append(text[pos:end])
+                pos = end
+                break
+            s = k + len("secret=")
+            m = 0
+            while s + m < end and text[s + m] in _OTPAUTH_CHARS:
+                m += 1
+            if m:
+                out.append(text[pos:s])
+                out.append(MASK)
+                pos = s + m
+                found = True
+            else:
+                k = s              # empty secret=: keep looking inside URI
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def is_sensitive(name):
@@ -116,7 +167,7 @@ def redact_url(url):
         # userinfo in an authority section
         out = _redact_userinfo(out)
         # otpauth secrets
-        out = _OTPAUTH_RE.sub(r"\1" + MASK, out)
+        out = _redact_otpauth(out)
         # query parameters
         out = redact_value_text(out)
         return out
@@ -167,7 +218,7 @@ def scrub(text):
     try:
         out = _redact_userinfo(out)
         out = _AUTH_RE.sub(lambda m: "{} {}".format(m.group("scheme"), MASK), out)
-        out = _OTPAUTH_RE.sub(r"\1" + MASK, out)
+        out = _redact_otpauth(out)
         out = redact_value_text(out)
         return out
     except Exception:
