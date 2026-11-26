@@ -632,11 +632,21 @@ def _check_csrf(handler, sess):
         return False
 
 
-def _session_cookie_flags():
+def _session_cookie_flags(handler=None):
     # Cross-origin/proxied frontends (e.g. Netlify -> tunnel/backend) need
     # SameSite=None; Secure. Browsers reject SameSite=None cookies without
     # Secure, which breaks local HTTP dev, so default to Lax for non-TLS.
     https = str(os.environ.get("HTTPS", "0")).lower() in ("1", "true", "yes")
+    # Behind a TLS-terminating proxy, HTTPS may not reach the app process.
+    # Opt in to trusting X-Forwarded-Proto so the Secure flag is set
+    # automatically instead of relying on the operator remembering HTTPS=1.
+    if not https and str(os.environ.get("MAFUTANI_TRUST_PROXY", "0")).lower() in ("1", "true", "yes") and handler is not None:
+        try:
+            xfp = (handler.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+            if xfp == "https":
+                https = True
+        except Exception:
+            pass
     cross_site = str(os.environ.get("MAFUTANI_COOKIE_SAMESITE_NONE", "0")).lower() in ("1", "true", "yes")
     if https or cross_site:
         flags = "HttpOnly; SameSite=None"
@@ -648,11 +658,12 @@ def _session_cookie_flags():
 
 def _set_session_cookie(handler_extra, token):
     # returns extra_headers dict
+    flags = _session_cookie_flags(handler_extra)
     if not token:
         return {"Set-Cookie": "session=; Path=/; Max-Age=0; {}"
-                .format(_session_cookie_flags())}
+                .format(flags)}
     return {"Set-Cookie": "session={}; Path=/; Max-Age=86400; {}"
-            .format(token, _session_cookie_flags())}
+            .format(token, flags)}
 
 
 def _audit(conn, actor_id, action, tier="", paper_live="paper", details=None):
@@ -2474,7 +2485,7 @@ class Router:
                    _row_to_dict(user).get("tier", ""), "paper", {})
         return _send_json(h, {"ok": True},
                           extra_headers={"Set-Cookie": "session=; Path=/; Max-Age=0; {}"
-                                         .format(_session_cookie_flags())})
+                                         .format(_session_cookie_flags(h))})
 
     def _entitlements(self, conn, h):
         user, _s = self._require_user(conn, h)
