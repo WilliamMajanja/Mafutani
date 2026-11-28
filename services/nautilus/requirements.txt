@@ -1,0 +1,6 @@
+# NautilusTrader worker runtime (edge node only; NOT part of the app tree).
+# Install inside a venv on the Raspberry Pi 5:
+#   python3 -m venv .venv-nautilus && . .venv-nautilus/bin/pip install -r services/nautilus/requirements.txt
+# The app itself remains stdlib-only: nothing in core/ data/ api/ engines/
+# brokers/ ticks/ imports these packages.
+nautilus_trader>=1.190

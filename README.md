@@ -20,6 +20,8 @@
 | **Off-ramp (Daraja/M-Pesa)** | User-facing CommCoin → M-Pesa request flow + admin actions. Requires operator config, CSRF/auth/audit, explicit `confirm:true`. **Acceptance is not settlement.** |
 | **Zero-dep KYC hooks** | Local KYC workflow (status, hashed document references, admin review/audit, optional off-ramp gate). **Technical plumbing only — not legal/regulatory compliance.** |
 | **Web UI + Terminal** | Vanilla JS SPA, SSE quotes, Bloomberg-style terminal (`\`` / `Ctrl+K`), i18n hooks, policies page. No npm build. |
+| **Tick streaming & edge stack** | Deterministic tick-by-tick pipeline (`ticks/`, stdlib): canonical tick schema, ring buffers, fan-out hub, WebSocket+SSE gateway, hot stores (QuestDB ILP / rolling SQLite), 1m-candle checkpoints into Neon, offline simulator/replay (zero API keys). Pi 5 + Hailo-10H sidecar (NPU advisory scoring, CPU fallback), NautilusTrader execution worker (open-source MT5 replacement), PiNet cluster of Pi Zero micro-block miners (SBC-first reward weighting). |
+| **Securities & accounting (Kenya)** | `securities/`: CDSC-style settlement workflow (T+2), NSE reference catalogue, T-bill/bond pricing math, double-entry ledger with invoices/receipts/statements and beginner→CPA skill tiers. Technical plumbing — NOT a CMA brokerage licence. |
 
 ## Consensus / Proofing Hardening (experimental, not certification)
 - Added additive checks (tests passing): ledger tx/block bounds, duplicate input/txid detection, memo/output/input limits, block hash consistency, **difficulty bits enforcement for tip-extension**, sync response size/structure limits, stricter Merkle proof verification (`verify_detailed`, schema/reasons, domain allowlist, path limits). **Not a formal proof of safety/liveness/consensus correctness.**
@@ -170,16 +172,23 @@ Terminal trades are paper-only and risk-checked like REST orders.
 
 ```text
 api/          HTTP routes & handlers
-chain/        CommCoin/MFT consensus, ledger, PQC, wallet, miner, Merkle
-node/         PiNet, mempool, proofs, sync/export/import
+chain/        CommCoin/MFT consensus, ledger, PQC, wallet, miner, Merkle,
+              low-difficulty share layer (chain/shares.py)
+node/         PiNet, mempool, proofs, sync/export/import, device
+              attestation + PiNet cluster registry (node/cluster.py)
 compositor/   Wayland-like in-process desktop model
 minting/      Daraja + M-Pesa off-ramp + zero-dep KYC hooks
 core/         trading/risk/i18n/terminal logic
 data/         schema, feeds, markets, locale assets
 engines/      backtest/signals/arbitrage/analysis
-brokers/      paper/REST/MT5 broker adapters (no Binance)
-web/          vanilla JS/CSS SPA
-docs/         policies, chain docs, RFC/RFF mirrors
+brokers/      paper/REST/NautilusTrader broker adapters (MT5 deprecated)
+ticks/        deterministic tick streaming core (stdlib; swept)
+securities/   Kenyan capital-markets workflow + double-entry accounting
+edge/         Pi 5 / Pi Zero stack: FastAPI gateway, Hailo sidecar,
+              micro-block miner, systemd units (exempt from the
+              stdlib sweep, like services/)
+web/          vanilla JS/CSS SPA (+ tickstream.js, live telemetry bar)
+docs/         policies, chain docs, RFC/RFF mirrors, edge runbook
 tests/        stdlib/pytest-compatible tests
 ```
 
@@ -204,6 +213,8 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](./CODE_OF_COND
 - [Docs index](./docs/index.md)
 - [Policies & security stance](./docs/POLICIES.md)
 - [Mafutani Chain / CommCoin](./docs/MAFUTANI_CHAIN.md)
+- [Edge runbook: Pi 5 + Hailo-10H, Pi Zero cluster, Netlify/Neon](./docs/EDGE_PI5_PIZERO_RUNBOOK.md)
+- [Edge overhaul plan & cloud-compatibility audit](./docs/EDGE_TICK_STREAM_PLAN.md)
 - [RFCs](./rfcs/) / [docs/rfcs](./docs/rfcs/)
 - [RFFs](./rffs/) / [docs/rffs](./docs/rffs/)
 - [Changelog](./CHANGELOG.md)

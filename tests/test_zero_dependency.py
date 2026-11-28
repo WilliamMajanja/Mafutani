@@ -47,7 +47,8 @@ WORKDIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # the shipped app, not auxiliary scripts. A guard that only covers directories
 # someone remembered is the exact failure mode this file exists to prevent --
 # so the list is asserted against the on-disk tree by the test below.
-APP_DIRS = ("core", "data", "api", "engines", "brokers", "scripts", "minting", "chain", "node", "compositor")
+APP_DIRS = ("core", "data", "api", "engines", "brokers", "scripts", "minting",
+            "chain", "node", "compositor", "ticks", "securities")
 SKIP = {".git", "__pycache__", ".venv-torch", "node_modules", ".mypy_cache"}
 
 
@@ -168,10 +169,13 @@ class ZeroDependency(unittest.TestCase):
                 if any(f.endswith(".py") for f in files):
                     on_disk.add(entry)
                     break
-        # `services/` holds the optional, separately-run MT5 bridge and `web/`
-        # is static assets: both are excluded on purpose, documented above.
-        intentional = {"services", "web", "docs", "rfcs", "rffs", "tests",
-                       "data", "__pycache__"}
+        # `services/` holds the optional, separately-run MT5 bridge, `edge/`
+        # holds the Pi 5 / Pi Zero edge stack (FastAPI gateway, NautilusTrader
+        # worker, HailoRT sidecar, micro-block miner) whose third-party
+        # dependencies are deployment-time, not runtime, and `web/` is static
+        # assets: all are excluded on purpose, documented above.
+        intentional = {"services", "edge", "web", "docs", "rfcs", "rffs",
+                       "tests", "data", "__pycache__"}
         missing = on_disk - swept - intentional
         self.assertEqual(missing, set(),
                          "python package(s) not covered by the zero-dependency"

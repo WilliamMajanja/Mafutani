@@ -43,7 +43,24 @@ HELP_TEXT = (
     "  risk | tier                limits / entitlements\n"
     "  broker [CMD...]           broker layer (default: paper)\n"
     "                             e.g. broker status | quote AAPL |\n"
-    "                             buy AAPL 10 | use <venue> | arm yes"
+    "                             buy AAPL 10 | use <venue> | arm yes\n"
+    "  stream status|replay [F]  tick stream telemetry / replay a tape\n"
+    "  sub SYM | unsub SYM       stream subscriptions\n"
+    "  npu status                Hailo-10H / CPU fallback status\n"
+    "  engine status             NautilusTrader execution engine\n"
+    "  microblock status|start|stop   Pi Zero micro-block worker\n"
+    "  cluster status            PiNet cluster members + shares\n"
+    "  attest status             this device's class + cluster weight\n"
+    "  sec status                securities & accounting overview\n"
+    "  cds accounts|orders       CDSC-style custody workflow\n"
+    "  tbill RATE DAYS           T-bill price per 100 (true yield)\n"
+    "  bond price C Y | ytm P C Y  Treasury bond pricing\n"
+    "  invoice CUST DESC QTY PX [DESC QTY PX...]\n"
+    "                             create an invoice (posts to the ledger)\n"
+    "  receipt INV AMOUNT [m]    settle an invoice (cash|bank|mpesa)\n"
+    "  trial                     trial balance\n"
+    "  ledger ACCT               running ledger for one account\n"
+    "  referral                  your invite code + MFT commissions\n"
 )
 
 
@@ -651,6 +668,427 @@ def _cmd_tier(user):
         tier, ent.get("live_enabled"), ent.get("methods_allowed")), dict(ent)
 
 
+def _cmd_stream(conn, args):
+    """`stream status` / `stream replay [PATH]` -- tick engine telemetry
+    and replay control. Read-only commands report through the engine's
+    status; replay swaps the source (authenticated session only, which
+    the caller already guarantees by construction)."""
+    if not args:
+        return False, "usage: stream status | stream replay [PATH]", None
+    sub = str(args[0]).strip().lower()
+    if sub == "status":
+        try:
+            from ticks.engine import engine_enabled, get_engine
+            from ticks.gateway import StreamGateway
+            from ticks.microblock import get_worker
+            if not engine_enabled():
+                return True, ("stream engine OFFLINE — set "
+                              "MAFUTANI_TICKS_ENABLED=1 to enable the "
+                              "tick pipeline"), {"mode": "OFFLINE"}
+            gw = StreamGateway(get_engine(), microblock=get_worker())
+            st = gw.status()
+            stream = st.get("stream") or {}
+            npu = st.get("npu") or {}
+            mb = (st.get("microblock") or {}).get("local") or {}
+            lines = [
+                "mode: {}  source: {}  ticks/s: {}  avg latency: {}ms".format(
+                    stream.get("mode"), (stream.get("source") or {})
+                    .get("source", "?"),
+                    (stream.get("hub") or {}).get("ticks_per_second", 0),
+                    (stream.get("hub") or {}).get("avg_latency_ms", 0)),
+                "last seq: {}".format((stream.get("hub") or {})
+                                      .get("sequences")),
+                "clients: {}  gaps: {}  dups: {}  resets: {}".format(
+                    (st.get("gateway") or {}).get("clients", 0),
+                    (stream.get("hub") or {}).get("gaps", 0),
+                    (stream.get("hub") or {}).get("duplicates", 0),
+                    (stream.get("hub") or {}).get("resets", 0)),
+                "npu: {}  worker: {}".format(
+                    npu.get("mode"), "online" if npu.get("worker_online")
+                    else "offline"),
+                "microblock: {}".format(mb.get("mode", "—")),
+            ]
+            return True, "\n".join(lines), st
+        except Exception as e:
+            return False, "stream status failed: {}".format(e), None
+    if sub == "replay":
+        if len(args) < 2:
+            return False, "usage: stream replay PATH", None
+        try:
+            from ticks.engine import engine_enabled, get_engine
+            from ticks.gateway import StreamGateway
+            if not engine_enabled():
+                return False, ("tick engine disabled "
+                               "(MAFUTANI_TICKS_ENABLED=1)"), None
+            ok, msg = StreamGateway(get_engine()).start_replay(args[1])
+            return ok, msg, {"replay": args[1]}
+        except Exception as e:
+            return False, "replay failed: {}".format(e), None
+    return False, "unknown stream subcommand '{}'".format(sub), None
+
+
+def _cmd_sub(conn, args):
+    """`sub SYM...` / `unsub SYM...` -- stream subscription status.
+
+    Subscriptions live on each network client's connection (WebSocket
+    subscribe/unsubscribe messages), so the terminal reports the hub's
+    current subscriber picture rather than mutating it."""
+    try:
+        from ticks.engine import engine_enabled, get_engine
+        if not engine_enabled():
+            return True, "stream engine OFFLINE", {"offline": True}
+        subs = get_engine().hub.status()["subscribers"]
+        lines = ["subscribers:"]
+        for s in subs:
+            lines.append("  {:<14} policy={} queued={} syms={}".format(
+                s["name"], s["policy"], s["queued"],
+                ",".join(s["symbols"]) or "*"))
+        return True, "\n".join(lines), {"subscribers": subs}
+    except Exception as e:
+        return False, "sub status failed: {}".format(e), None
+
+
+def _cmd_npu(conn, args):
+    try:
+        from ticks import npu as npu_mod
+        st = npu_mod.status()
+        lines = ["NPU: {}".format(st.get("mode"))]
+        if st.get("worker_online"):
+            for k in ("model", "backend", "latency_ms", "tokens_per_sec"):
+                if st.get(k) is not None:
+                    lines.append("  {}={}".format(k, st.get(k)))
+        lines.append("  {}".format(st.get("note", "")))
+        return True, "\n".join(lines), st
+    except Exception as e:
+        return False, "npu status failed: {}".format(e), None
+
+
+def _cmd_engine(conn, args):
+    """`engine status` -- NautilusTrader execution engine telemetry."""
+    try:
+        from brokers.registry import describe, credential_status
+        desc = describe("nautilus")
+        creds = credential_status("nautilus")
+        lines = [
+            "execution engine: {}".format(desc.get("description", "")),
+            "configured: {}  (env prefix {})".format(
+                creds.get("configured"), creds.get("env_prefix")),
+            "paper/live isolation: enforced in-process and in the worker",
+        ]
+        try:
+            from brokers.nautilus import NautilusBroker
+            b = NautilusBroker()
+            info = b.worker_info()
+            lines.append("worker: {}  status: {}  mode: {}".format(
+                info.get("engine"), info.get("status"), info.get("mode")))
+            if info.get("error"):
+                lines.append("  worker note: {}".format(info["error"]))
+        except Exception as e:
+            lines.append("worker: unreachable ({}). Running paper-only is "
+                         "correct and safe.".format(e))
+        return True, "\n".join(lines), {"description": desc, "creds": creds}
+    except Exception as e:
+        return False, "engine status failed: {}".format(e), None
+
+
+def _cmd_microblock(conn, user, args):
+    """`microblock status|start|stop` -- Pi Zero worker control plane."""
+    if not args:
+        return False, "usage: microblock status|start|stop", None
+    sub = str(args[0]).strip().lower()
+    try:
+        from ticks.microblock import get_worker
+        worker = get_worker()
+        if sub == "status":
+            st = worker.status()
+            loc = st.get("local") or {}
+            lines = [
+                "microblock: {} (enabled: {})".format(
+                    loc.get("mode"), st.get("enabled")),
+                "members: {}  online: {}  sbc: {}".format(
+                    st.get("members"), st.get("members_online"),
+                    st.get("sbc_members")),
+                "job: {}".format(st.get("share_target_note")
+                                 or "no job published"),
+                "policy: weights={} cluster_x={} duty<={} maxtemp={}C".format(
+                    (st.get("policy") or {}).get("base_weights"),
+                    (st.get("policy") or {}).get("cluster_multiplier"),
+                    (st.get("policy") or {}).get("duty_cycle_cap"),
+                    (st.get("policy") or {}).get("max_temp_c")),
+            ]
+            return True, "\n".join(lines), st
+        if sub in ("start", "stop"):
+            ud = dict(user or {})
+            tier = str(ud.get("tier", "Free"))
+            if tier != "Admin":
+                return False, "admin only", None
+            st = worker.start() if sub == "start" else worker.stop()
+            return True, "microblock {}".format(
+                "started" if sub == "start" else "stopped"), st
+        return False, "unknown microblock subcommand '{}'".format(sub), None
+    except Exception as e:
+        return False, "microblock failed: {}".format(e), None
+
+
+def _cmd_cluster(conn, args):
+    try:
+        from node.cluster import get_registry, reward_matrix
+        reg = get_registry()
+        st = reg.status()
+        lines = [
+            "pinet cluster: {} members ({} sbc, {} online)  mining: {}".format(
+                st.get("members"), st.get("sbc_members"),
+                st.get("members_online"),
+                "ON" if st.get("running") else "OFF"),
+            "job: {}".format(st.get("share_target_note") or "none"),
+        ]
+        credit = st.get("credit") or {}
+        for m in (credit.get("members") or [])[:10]:
+            lines.append("  {:<18} shares={} credit={}".format(
+                m.get("member_id"), m.get("n"),
+                round(float(m.get("credit") or 0), 2)))
+        # The machine reward ladder: what each hardware class earns.
+        lines.append("")
+        lines.append("machine reward ladder (capture-credit weight):")
+        for r in (reward_matrix().get("ladder") or []):
+            lines.append("  {:<34} {:>6}  {}".format(
+                r["machine"][:34], r["weight"], r["tier"]))
+        return True, "\n".join(lines), st
+    except Exception as e:
+        return False, "cluster failed: {}".format(e), None
+
+
+def _cmd_attest(conn, args):
+    try:
+        from node import attestation as att
+        from node.cluster import base_weight, member_weight
+        evidence = att.collect_attestation()
+        cls = att.classify(evidence)
+        lines = [
+            "device class: {} ({})".format(cls.upper(),
+                                           att.class_label(cls)),
+            "machine: {}  device-tree: {!r}".format(
+                evidence.get("machine"),
+                evidence.get("device_tree_model") or ""),
+            "base weight: {}  clustered weight: {}".format(
+                base_weight(cls),
+                member_weight({"device_class": cls,
+                               "cluster_id": "pi-cluster"})),
+            "note: attestation is an incentive-layer fingerprint, not "
+            "consensus security.",
+        ]
+        return True, "\n".join(lines), {"class": cls, "evidence": evidence}
+    except Exception as e:
+        return False, "attest failed: {}".format(e), None
+
+
+def _cmd_sec(conn, args):
+    """`sec status` -- securities & accounting overview."""
+    try:
+        from securities.cdsc import get_depository
+        from securities.accounting import get_engine
+        from securities import nse as nse_mod
+        depo = get_depository().status()
+        tb = get_engine().trial_balance()
+        lines = [
+            "securities: {} cds accounts, {} orders, {} settled".format(
+                depo.get("cds_accounts"), depo.get("orders"),
+                depo.get("settled")),
+            "accounting: trial balance {} (dr {} / cr {})".format(
+                "balanced" if tb.get("balanced") else "UNBALANCED",
+                tb.get("total_dr"), tb.get("total_cr")),
+            "nse catalogue: {} instruments ({})".format(
+                len(nse_mod.catalogue()), nse_mod.note()),
+            "NOTE: workflow plumbing, not a CMA licence, not a live CDSC "
+            "feed.",
+        ]
+        return True, "\n".join(lines), {"cdsc": depo, "trial": tb}
+    except Exception as e:
+        return False, "sec failed: {}".format(e), None
+
+
+def _cmd_cds(conn, args):
+    if not args:
+        return False, "usage: cds accounts | cds orders [ACCT]", None
+    sub = str(args[0]).strip().lower()
+    try:
+        from securities.cdsc import get_depository
+        depo = get_depository()
+        if sub == "accounts":
+            rows = depo.accounts(limit=50)
+            if not rows:
+                return True, "no CDS accounts yet", {"accounts": []}
+            lines = ["{:<10} {:<24} {:<14} {}".format(
+                "CDS", "name", "investor", "broker")]
+            for r in rows:
+                lines.append("{:<10} {:<24} {:<14} {}".format(
+                    r.get("number"), str(r.get("name"))[:24],
+                    r.get("investor_type"), r.get("broker_code")))
+            return True, "\n".join(lines), {"accounts": rows}
+        if sub == "orders":
+            acct = args[1] if len(args) > 1 else None
+            rows = depo.orders(cds_account=acct, limit=50)
+            if not rows:
+                return True, "no orders", {"orders": []}
+            lines = ["{:<4} {:<10} {:<8} {:<4} {:>10} {:>10} {}".format(
+                "id", "cds", "symbol", "side", "qty", "price", "state")]
+            for r in rows:
+                lines.append("{:<4} {:<10} {:<8} {:<4} {:>10} {:>10} {}"
+                             .format(r.get("id"), r.get("cds_account"),
+                                     r.get("symbol"), r.get("side"),
+                                     r.get("qty"), r.get("price"),
+                                     r.get("state")))
+            return True, "\n".join(lines), {"orders": rows}
+        return False, "unknown cds subcommand '{}'".format(sub), None
+    except Exception as e:
+        return False, "cds failed: {}".format(e), None
+
+
+def _cmd_tbill(conn, args):
+    if len(args) < 2:
+        return False, "usage: tbill RATE DAYS [basis]", None
+    try:
+        from securities import treasury as t
+        rate, days = float(args[0]), int(args[1])
+        basis = args[2] if len(args) > 2 else "true_yield"
+        price = t.tbill_price(rate, days, basis=basis)
+        return True, ("{}-day T-bill at {:.4%} ({}) = {:.6f} per 100"
+                      .format(days, rate, basis, price)), \
+            {"price": price, "days": days, "rate": rate, "basis": basis}
+    except Exception as e:
+        return False, "tbill failed: {}".format(e), None
+
+
+def _cmd_bond(conn, args):
+    if len(args) < 2:
+        return False, ("usage: bond price RATE COUPON YEARS | "
+                       "bond ytm PRICE COUPON YEARS"), None
+    try:
+        from securities import treasury as t
+        mode = str(args[0]).strip().lower()
+        if mode == "price" and len(args) >= 4:
+            rate, coupon, years = (float(args[1]), float(args[2]),
+                                   float(args[3]))
+            px = t.bond_price(rate, coupon, years)
+            return True, "bond price: {:.6f} per 100".format(px), \
+                {"price": px}
+        if mode == "ytm" and len(args) >= 4:
+            price, coupon, years = (float(args[1]), float(args[2]),
+                                    float(args[3]))
+            ytm = t.bond_yield(price, coupon, years)
+            return True, "yield to maturity: {:.6%}".format(ytm), \
+                {"ytm": ytm}
+        return False, ("usage: bond price RATE COUPON YEARS | "
+                       "bond ytm PRICE COUPON YEARS"), None
+    except Exception as e:
+        return False, "bond failed: {}".format(e), None
+
+
+def _cmd_invoice(conn, user, args):
+    """`invoice CUST DESC QTY PX [DESC QTY PX ...]`"""
+    if len(args) < 4:
+        return False, "usage: invoice CUST DESC QTY PX [DESC QTY PX ...]", \
+            None
+    customer = args[0]
+    rest = args[1:]
+    if len(rest) % 3 != 0:
+        return False, "items must be triples of DESC QTY PX", None
+    items = []
+    try:
+        for i in range(0, len(rest), 3):
+            items.append({"description": rest[i],
+                          "qty": float(rest[i + 1]),
+                          "unit_price": float(rest[i + 2])})
+        from securities.accounting import get_engine
+        inv = get_engine().create_invoice(
+            customer, items, operator=str((user or {}).get("email", "")))
+        return True, ("invoice {} created for {} — total {} (balance "
+                      "due {})".format(inv["number"], customer,
+                                       inv["total"], inv["balance_due"])), \
+            {"invoice": inv}
+    except Exception as e:
+        return False, "invoice failed: {}".format(e), None
+
+
+def _cmd_receipt(conn, user, args):
+    if len(args) < 2:
+        return False, "usage: receipt INV AMOUNT [cash|bank|mpesa]", None
+    try:
+        from securities.accounting import get_engine
+        rcp = get_engine().create_receipt(
+            args[0], float(args[1]),
+            method=args[2] if len(args) > 2 else "cash",
+            operator=str((user or {}).get("email", "")))
+        return True, "receipt {} for {} recorded ({})".format(
+            rcp["number"], rcp["invoice_number"], rcp["method"]), \
+            {"receipt": rcp}
+    except Exception as e:
+        return False, "receipt failed: {}".format(e), None
+
+
+def _cmd_trial(conn, user):
+    try:
+        from securities.accounting import get_engine
+        tb = get_engine().trial_balance()
+        lines = ["{:<8} {:<26} {:>14} {:>14}".format(
+            "code", "account", "dr", "cr")]
+        for r in tb["rows"]:
+            lines.append("{:<8} {:<26} {:>14} {:>14}".format(
+                r["code"], r["name"][:26],
+                "{:,.2f}".format(r["dr"]) if r["dr"] else "",
+                "{:,.2f}".format(r["cr"]) if r["cr"] else ""))
+        lines.append("-" * 62)
+        lines.append("{:<34} {:>14} {:>14}".format(
+            "TOTAL", "{:,.2f}".format(tb["total_dr"]),
+            "{:,.2f}".format(tb["total_cr"])))
+        if not tb["balanced"]:
+            lines.append("!! UNBALANCED")
+        return True, "\n".join(lines), tb
+    except Exception as e:
+        return False, "trial failed: {}".format(e), None
+
+
+def _cmd_ledger(conn, args):
+    if not args:
+        return False, "usage: ledger ACCT", None
+    try:
+        from securities.accounting import get_engine
+        led = get_engine().ledger(args[0], limit=40)
+        lines = ["{} — {} (closing {})".format(
+            led["account"]["code"], led["account"]["name"],
+            led["closing_balance"])]
+        lines.append("{:<8} {:<14} {:>12} {:>12} {:>14}".format(
+            "ref", "narration", "dr", "cr", "balance"))
+        for r in led["rows"]:
+            lines.append("{:<8} {:<14} {:>12} {:>12} {:>14}".format(
+                str(r["ref"])[:8], str(r["narration"])[:14],
+                "{:,.2f}".format(r["dr"]) if r["dr"] else "",
+                "{:,.2f}".format(r["cr"]) if r["cr"] else "",
+                "{:,.2f}".format(r["balance_after"])))
+        return True, "\n".join(lines), led
+    except Exception as e:
+        return False, "ledger failed: {}".format(e), None
+
+
+def _cmd_referral(conn, user):
+    """`referral` -- your invite code + MFT commission ledger."""
+    try:
+        from core.referrals import referral_info
+        info = referral_info(conn, int((user or {}).get("id", 0)))
+        lines = [
+            "your invite code: {}".format(info["code"]),
+            "commission per referred signup: {} MFT".format(
+                info["commission_mft"]),
+            "pending: {} MFT   paid: {} MFT".format(
+                info["pending_mft"], info["paid_mft"]),
+            "share your code; when a new user signs up with it, the "
+            "commission is recorded here.",
+        ]
+        return True, "\n".join(lines), info
+    except Exception as e:
+        return False, "referral failed: {}".format(e), None
+
+
 def execute(conn, user, text):
     """Run a terminal command. Returns (ok: bool, output: str, data: dict|None)."""
     try:
@@ -689,6 +1127,38 @@ def execute(conn, user, text):
             return _cmd_tier(ud)
         if verb == "broker":
             return _cmd_broker(conn, ud, args)
+        if verb == "stream":
+            return _cmd_stream(conn, args)
+        if verb in ("sub", "subs", "unsub"):
+            return _cmd_sub(conn, args)
+        if verb == "npu":
+            return _cmd_npu(conn, args)
+        if verb == "engine":
+            return _cmd_engine(conn, args)
+        if verb == "microblock":
+            return _cmd_microblock(conn, ud, args)
+        if verb == "cluster":
+            return _cmd_cluster(conn, args)
+        if verb == "attest":
+            return _cmd_attest(conn, args)
+        if verb in ("sec", "securities"):
+            return _cmd_sec(conn, args)
+        if verb == "cds":
+            return _cmd_cds(conn, args)
+        if verb == "tbill":
+            return _cmd_tbill(conn, args)
+        if verb == "bond":
+            return _cmd_bond(conn, args)
+        if verb == "invoice":
+            return _cmd_invoice(conn, ud, args)
+        if verb == "receipt":
+            return _cmd_receipt(conn, ud, args)
+        if verb in ("trial", "trialbalance", "tb"):
+            return _cmd_trial(conn, ud)
+        if verb in ("ledger", "led"):
+            return _cmd_ledger(conn, args)
+        if verb in ("referral", "ref", "invite"):
+            return _cmd_referral(conn, ud)
         return False, "unknown command '{}' — type 'help'".format(verb), None
     except Exception as e:
         return False, "error: {}".format(e), None

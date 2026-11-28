@@ -1,0 +1,36 @@
+version: "3.8"
+
+# Mafutani edge stack (ARM64: Raspberry Pi 5 + QuestDB). The Pi Zero
+# micro-block workers run standalone (edge/microblock/worker.py under
+# systemd -- they never live in Docker, by design: ~512MB RAM).
+
+services:
+  questdb:
+    image: questdb/questdb:latest
+    container_name: mafutani-questdb
+    restart: unless-stopped
+    ports:
+      - "9000:9000"   # ILP/HTTP write endpoint
+      - "9009:9009"   # REST
+    volumes:
+      - questdb_data:/root/.questdb
+
+  nautilus:
+    build:
+      context: ..
+      dockerfile: edge/nautilus.Dockerfile
+    container_name: mafutani-nautilus
+    restart: unless-stopped
+    ports:
+      - "8041:8041"
+    environment:
+      NAUTILUS_PORT: "8041"
+      NAUTILUS_TRADING_MODE: "paper"
+      # NAUTILUS_BRIDGE_TOKEN: ""
+      # LIVE_TRADING_ENABLED: "0"
+    volumes:
+      - ..:/srv/Mafutani
+    working_dir: /srv/Mafutani
+
+volumes:
+  questdb_data:

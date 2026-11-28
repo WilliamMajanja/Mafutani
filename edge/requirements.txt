@@ -1,0 +1,10 @@
+# Mafutani edge stack (Raspberry Pi 5 + Hailo-10H + Pi Zero cluster).
+# NOT part of the app tree: the Python runtime of Mafutani itself stays
+# stdlib-only. Install inside a venv on the edge node:
+#   python3 -m venv .venv-edge && . .venv-edge/bin/pip install -r edge/requirements.txt
+fastapi>=0.110
+uvicorn[standard]>=0.29
+nautilus_trader>=1.190          # services/nautilus worker (live execution)
+# Hailo (only needed for edge/hailo/worker.py):
+#   pip install hailo-ai --index-url https://hailoai.jfrog.io/artifactory/api/pypi/hailo-ai-py/simple
+#   (HailoSDK is installed separately via the Hailo installer; see the runbook)

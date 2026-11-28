@@ -5,6 +5,8 @@ and the UI can all resolve a broker by name without importing adapter
 classes directly.
 """
 
+import os
+
 from .base import (Broker, BrokerError, BrokerNotSupported, Credentials,
                    BrokerValidationError, live_trading_enabled)
 from . import profiles as _profiles
@@ -60,27 +62,43 @@ def _rest_builder_for(profile_name):
 
 
 def _build_mt5(**kw):
-    """MetaTrader 5 via the local EA bridge.
+    """MetaTrader 5 via the local EA bridge. DEPRECATED.
 
-    Registered as its own builder rather than a `VenueProfile` because the
-    transport is not HTTP-to-a-venue in the usual sense: there is no venue
-    REST API, no API key, and no HMAC signing. The credential is a shared
-    token between this process and a local bridge on the operator's own
-    machine, and the terminal has already authenticated to its broker
-    independently of anything here.
+    The MT5 bridge is retained only for legacy operators mid-migration.
+    It is refused unless the operator explicitly opts in with
+    `MAFUTANI_ALLOW_DEPRECATED_MT5=1`, and the venue registry labels it
+    deprecated everywhere it is listed. New deployments use the
+    NautilusTrader worker (`brokers/nautilus.py`) instead.
     """
+    if os.environ.get("MAFUTANI_ALLOW_DEPRECATED_MT5", "0") != "1":
+        raise BrokerValidationError(
+            "the MetaTrader 5 bridge is deprecated and disabled by default; "
+            "use the NautilusTrader worker (broker 'nautilus') or set "
+            "MAFUTANI_ALLOW_DEPRECATED_MT5=1 to keep a legacy MT5 bridge "
+            "running explicitly")
     from .mt5 import build as _mt5_build
     return _mt5_build(**kw)
 
 
+def _build_nautilus(**kw):
+    """NautilusTrader via the headless worker microservice.
+
+    The open-source replacement for the MT5 bridge: the app talks HTTPS
+    JSON to `services/nautilus/server.py` on the edge node, which owns the
+    NautilusTrader runtime and its adapters. See `brokers/nautilus.py`.
+    """
+    from .nautilus import build as _nautilus_build
+    return _nautilus_build(**kw)
+
+
 register("paper", _build_paper,
          "Simulated execution against the local database (default)")
-# The one venue that can actually execute. Registered under its real name
-# rather than as another "style" profile because it needs per-venue signing
-
+register("nautilus", _build_nautilus,
+         "NautilusTrader via the headless edge worker (open-source execution "
+         "engine; set NAUTILUS_BRIDGE_URL/NAUTILUS_BRIDGE_TOKEN)")
 register("mt5", _build_mt5,
-         "MetaTrader 5 via a local MQL5 EA bridge (run services/mt5/bridge_server.py "
-         "beside the terminal; set MAFUTANI_MT5_TOKEN)")
+         "DEPRECATED: MetaTrader 5 via a local MQL5 EA bridge (requires "
+         "MAFUTANI_ALLOW_DEPRECATED_MT5=1; migrate to 'nautilus')")
 for _p in _profiles.PROFILES:
     register(_p, _rest_builder_for(_p),
              "REST adapter for the '{}' venue shape".format(_p))
@@ -91,12 +109,16 @@ def available():
 
 
 def describe(name=None):
-    """Names + descriptions, for an API/UI listing."""
+    """Names + descriptions, for an API/UI listing. Deprecated brokers
+    are flagged so the UI can render them as legacy."""
+    def _desc(n):
+        b, d = _lookup(n)
+        out = {"name": n, "description": d,
+               "deprecated": n == "mt5"}
+        return out
     if name:
-        b, d = _lookup(name)
-        return {"name": name, "description": d}
-    return [{"name": n, "description": d} for n, (b, d) in
-            sorted(_REGISTRY.items())]
+        return _desc(str(name).strip().lower())
+    return [_desc(n) for n in sorted(_REGISTRY)]
 
 
 def _lookup(name):

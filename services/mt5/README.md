@@ -1,4 +1,11 @@
-# MetaTrader 5 bridge
+# MetaTrader 5 bridge — DEPRECATED
+
+> **This bridge is deprecated and disabled by default.** The open-source
+> NautilusTrader worker (`services/nautilus/`) replaces it as the live
+> execution path; the app refuses the `mt5` broker unless the operator
+> explicitly sets `MAFUTANI_ALLOW_DEPRECATED_MT5=1` (Python) or keeps
+> `MT5_BRIDGE_URL` configured (Netlify port). Everything below is kept for
+> legacy operators mid-migration only.
 
 Wires MetaTrader 5 into Mafutani without adding a dependency to the app.
 

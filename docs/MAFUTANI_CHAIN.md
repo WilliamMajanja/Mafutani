@@ -2,6 +2,43 @@
 
 Mafutani Chain is a **zero-dependency**, stdlib-only blockchain in `chain/`, with node/PiNet services in `node/`, and a Wayland-like compositor desktop in `compositor/`/`web`. It is **experimental and not externally audited**.
 
+## PiNet Cluster (SBC-first, cross-device share mining)
+
+The cluster splits block work into low-difficulty *shares* over the same
+SHAKE256 PoW (`chain/shares.py`): any device — Pi Zero, Pi 5, phone,
+tablet, desktop — probes nonces for a published job, and every share is
+verified server-side with hashlib, so no client can forge one. A share
+that meets the block target is submitted through the ordinary `Miner`
+path; all normal chain validation applies. Consensus rules, block
+rewards and difficulty adjustment are untouched.
+
+Reward weighting (capture-credit attribution, NOT consensus security):
+
+| Machine | Weight tier |
+|---|---|
+| Raspberry Pi + AI hat (Hailo) | highest (sbc × hat × cluster) |
+| Raspberry Pi + SSD/NVMe | high (sbc × ssd × cluster) |
+| hatless Raspberry Pi | high |
+| other SBC | mid |
+| mobile / tablet (browser miner) | mid |
+| desktop | low |
+| Apple silicon (Mac mini) | low |
+| mini PC / desktop with GPU | meager |
+| unclassified | meager |
+
+The ladder is published at `GET /api/node/cluster/rewards` (public) and
+in `cluster status`. Device attestation is a best-effort fingerprint
+(device-tree, cpuinfo, thermal zones, /dev/hailo0, storage class);
+duty-cycle (≤80%), thermal caps, clamped share difficulty and isolation
+from live execution are enforced. Mining is off unless
+`MAFUTANI_MICROBLOCK_ENABLED=1`.
+
+Onboarding: operators issue one-time invite tokens (hash-stored);
+Pi owners redeem them with `curl <edge>/cluster_onboard.sh` over their
+own Tailscale or HTTPS path and receive a per-member bearer token — the
+shared cluster secret never changes hands. See
+[EDGE_PI5_PIZERO_RUNBOOK.md](EDGE_PI5_PIZERO_RUNBOOK.md).
+
 ## Consensus & Tokenomics (normative: `chain/consensus.py`, `chain/ledger.py`)
 
 - **Coin:** MFT (alias **CommCoin**), `1 coin = 10^8` base units. Config: `MAFUTANI_COIN_SYMBOL`, `MAFUTANI_COIN_NAME`, `MAFUTANI_COIN_ALIAS`.

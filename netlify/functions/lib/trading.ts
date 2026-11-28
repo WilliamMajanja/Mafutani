@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { latestPrice } from "./market";
 import { submitLiveOrder, liveConfigured as mt5Configured } from "./mt5";
+import { submitNautilusOrder, nautilusConfigured } from "./nautilus";
 import { alpacaConfigured, alpacaCanTrade, alpacaSubmit } from "./alpaca";
 
 export type OrderInput = {
@@ -88,11 +89,16 @@ export async function executeOrder(userId: number, input: OrderInput) {
         status: a.status === "filled" ? "filled" : (a.filled_qty > 0 ? "partially_filled" : "open"),
         filled_qty: a.filled_qty, price: a.price || ref, retcode: null,
       };
+    } else if (nautilusConfigured()) {
+      live = await submitNautilusOrder(input, tierLive);
     } else if (mt5Configured()) {
+      // DEPRECATED path: legacy MT5 bridges stay reachable only when the
+      // operator still has MT5_BRIDGE_URL configured. New deployments use
+      // the NautilusTrader worker above.
       live = await submitLiveOrder(input, tierLive);
     } else {
       throw httpError(503,
-        `live venue unavailable for ${symbol}: configure ALPACA_API_KEY/SECRET for equities/crypto or MT5_BRIDGE_URL for other instruments`);
+        `live venue unavailable for ${symbol}: configure ALPACA_API_KEY/SECRET for equities/crypto, NAUTILUS_BRIDGE_URL/TOKEN for the open-source edge worker, or MT5_BRIDGE_URL for the deprecated legacy bridge`);
     }
 
     const orderRows: any = await db()`

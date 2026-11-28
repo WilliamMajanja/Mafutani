@@ -58,6 +58,17 @@ curl -s https://mafutani.org/api/status
 curl -s https://mafutani.org/api/admin/hardening -H "X-Session: $TOKEN"
 ```
 
+## Edge & cluster additions (2026-11-28)
+
+| ID | Area | Control | Evidence |
+| --- | --- | --- | --- |
+| H-15 | Execution | NautilusTrader worker: paper default; live needs `LIVE_TRADING_ENABLED`, venue, tier, `confirm:true`; acceptance reported as `open`, never `filled` | `brokers/nautilus.py`, `services/nautilus/server.py` |
+| H-16 | Execution | MT5 bridge deprecated; refused without `MAFUTANI_ALLOW_DEPRECATED_MT5=1` | `brokers/registry.py`, tests |
+| H-17 | Access | Cluster workers authenticate with per-member bearer tokens (invite redemption) or the operator's shared secret; constant-time compares; token hashes stored, never plaintext | `node/cluster.py`, `/api/node/cluster/redeem` |
+| H-18 | Access | Checkpoint ingestion gated by `MAFUTANI_CHECKPOINT_TOKEN` (constant-time); unconfigured => indistinguishable from missing route | `api/routes.py`, `netlify/functions/api.ts` |
+| H-19 | Availability | Tick stores drop-oldest under load; subscriber backpressure (drop/coalesce) bounds memory; engine never blocks on storage | `ticks/store.py`, `ticks/hub.py` |
+| H-20 | Consensus | Shares verified server-side with the chain's own SHAKE256; block-grade shares submitted through the ordinary Miner path; clamped share difficulty; mining off by default, isolated from live execution | `chain/shares.py`, `node/cluster.py` |
+
 No control in this document is a certification or guarantee. Production
 reliance still requires independent audits, threat modeling, adversarial
 testing and operator compliance programs.

@@ -23,6 +23,8 @@
 - Consensus is deterministic by code (`chain/consensus.py`, `chain/ledger.py`): 182-day epochs, **100,000,000,000 MFT** epoch seed, token expiry/replacement as implemented. Changes require explicit, versioned migration/review.
 - **PQC (hash-based):** `MFT-PQC-WOTS-MERKLE-SHAKE256-v1` — **not externally audited**, **stateful**. Never reuse signature indexes; never restore stale wallet backups/state.
 - **PiNet sync/import:** block export/import/pull use stdlib JSON/HTTP and validated tip-append import in the current model. Treat peer data as untrusted; harden for adversarial/public P2P use.
+- **PiNet cluster mining:** opt-in (`MAFUTANI_MICROBLOCK_ENABLED=1`), off by default, isolated from live execution. Shares are verified server-side against the chain's own PoW; difficulty is clamped; CPU duty (≤80%) and thermal caps are enforced. **Hardware reward weights are incentive policy for capture-credit attribution — NOT consensus security.** Device attestation is a best-effort fingerprint and can be spoofed in principle. The published ladder (Pi + AI hat highest; GPU mini-PCs/Mac minis meager-low) may be tuned by operators via `MAFUTANI_*` env vars; MFT has no guaranteed value.
+- **Referrals:** every tier can invite; an operator-configured MFT commission is recorded per referred signup (one per referee; self-referral refused). Commissions are **ledger entries** (pending → paid, admin settlement) — an invitation is not a mint, and settlement follows the existing wallet/send controls.
 
 ## 3. M-Pesa / Daraja, Off-ramps, and Zero-dep KYC
 

@@ -6,6 +6,34 @@
 
 ---
 
+# Handoff — 2026-11-29 (edge tick streaming, Hailo AI, PiNet cluster, securities; MT5 deprecated)
+
+## What landed this session (verified on hardware)
+
+- **Deterministic tick pipeline** (`ticks/`, stdlib & swept): canonical tick schema, ring buffers + coalescing, seeded simulator (bit-for-bit deterministic), JSONL replay, sequence gap/dup/reset tracking, fan-out hub with per-subscriber drop/coalesce backpressure, tick→1m candle aggregation, hot stores (rolling SQLite / QuestDB ILP / null) with batched async writers, Neon candle-checkpoint pusher. Gateways: stdlib RFC-6455 WebSocket codec + client, `/ws/ticks`, `/stream/ticks`, `/api/stream/status|replay`; Netlify twin `/api/stream/checkpoints` (token-gated upsert into Neon `candles_1m`) and `/api/stream/status`. CSP `connect-src` gains `ws: wss:` on both sides.
+- **NautilusTrader replaces MT5** as the live execution path: `brokers/nautilus.py` + `services/nautilus/` worker + `netlify/functions/lib/nautilus.ts`; routing Alpaca → Nautilus → MT5. **MT5 bridge is deprecated and off by default** (`MAFUTANI_ALLOW_DEPRECATED_MT5=1` / `MT5_BRIDGE_URL`). Acceptance is `open`, never `filled`; 504 = reconcile by order id.
+- **Hailo-10H sidecar** (`edge/hailo/`) with `ticks/npu.py` status (HAILO-10H ONLINE / WORKER OFFLINE / CPU FALLBACK) and `ticks/signals.py` microstructure + local lexicon sentiment (zero cloud AI lock-in). Verified on a real Pi 5: **/dev/hailo0 present, Hailo-10H firmware 5.1.1**.
+- **PiNet cluster** (SBC-first, cross-device): `chain/shares.py` (clamped low-difficulty shares over the chain's own SHAKE256; server-side verification; block-grade shares via the ordinary Miner path), `node/attestation.py` (device class + hailo/storage/gpu/apple signals), `node/cluster.py` (members, jobs, weighted capture credit, duty/thermal enforcement), `edge/microblock/worker.py` (Pi Zero/Pi 5, stdlib-only, ≤80% duty), `web/shake256.js` (pure-JS SHAKE-256, FIPS-202 self-test, 12/12 vectors vs hashlib) + `web/microminer.js` (Web Worker browser mining for phones/tablets). **Machine reward ladder** published at `/api/node/cluster/rewards`: Pi + AI hat 3.0 (highest) … GPU mini-PC 0.15 (meager), Mac mini 0.2 (low). Onboarding: one-time invites → per-member bearer tokens; `curl <edge>/cluster_onboard.sh` one-command install over the owner's own Tailscale/HTTPS.
+- **Deployed on pinet-rho** (Raspberry Pi 5 16GB + Hailo-10H, Debian Trixie): systemd units `mafutani-edge`, `hailo-sidecar`, `mafutani-microblock` all active; tick engine SIM ~2.2k t/s; SSE+WS verified; cluster job published (share_bits 26, height 1) with the local Pi attested as `rpi=True hailo=True` → weight 3.0. Note: `gheek-labs` is the pre-provisioning user; the units reference `/home/gheek-labs/mafutani` and must be re-pointed after the `administrator` provisioning rename.
+- **Referrals** (all tiers): `core/referrals.py` + `netlify/functions/lib/referrals.ts`; signup accepts `referral`; MFT commission ledger (pending→paid, admin settlement; one per referee; self-referral refused). Tables shipped in `schema.ts` and created lazily Python-side.
+- **`securities/` package** (Kenyan capital-markets plumbing): CDSC-style T+2 workflow, NSE reference catalogue, T-bill/bond math, double-entry accounting with invoices/receipts/statements and beginner→CPA skill tiers (1–5). Explicitly not a CMA licence.
+- **Frontend**: `web/tickstream.js` (WS/SSE + rAF batching + ring buffers + LIVE/REPLAY/DEGRADED/OFFLINE telemetry bar), every page's `startSSE` consumes live ticks and degrades to `/api/quotes` polling; OpenTerminal + Ctrl+K commands for stream/npu/engine/microblock/cluster/attest/sec/tbill/bond/invoice/receipt/trial/ledger; i18n catalogs for EN/SW/FR/PT/DE/ZH/HI (+ES/AR).
+- **Docs**: `docs/EDGE_PI5_PIZERO_RUNBOOK.md` (incl. own-Tailscale onboarding), `docs/EDGE_TICK_STREAM_PLAN.md`, `.env.example`, textbook chapters 19–20 (PDF rebuilt via `scripts/build_textbook.py`), README/CHANGELOG/index/MAFUTANI_CHAIN/VENUE_ADAPTER/PRODUCTION/HARDENING/SECURITY/netlify-port/ROUTES updates.
+
+## Green at write time
+
+- `python3 -m pytest -q`: **1969+ passed** (ticks/securities/referrals/migration suites included; `tests/test_mt5_preflight` remains flaky-under-load, passes in isolation).
+- `npm run build` (tsc) clean; `node --check` clean on all `web/*.js`.
+- Zero-dep sweep covers `ticks/` and `securities/`; `edge/` is exempt like `services/` with the justification recorded in the sweep test.
+
+## Still true, still blocking
+
+- Live trading venues remain unconfigured (Nautilus worker is paper-mode on the edge); the MT5 runtime was never verified with a logged-in terminal and is now deprecated.
+- Yahoo fetch scripts remain as legacy daily backfill; tick-replay/`MAFUTANI_TICKS_SOURCE` is the supported streaming path.
+- Everything experimental/unaudited: cluster weights are incentive policy, not consensus security; securities/accounting are plumbing, not licences.
+
+---
+
 # Handoff — Current Stance (updated 2026-11-08)
 
 > **Status note (supersedes where conflicting):** This repository now includes **experimental Mafutani Chain / CommCoin (MFT)** features alongside the trading platform. Core stance: **stdlib-only** (app tree enforced by `tests/test_zero_dependency.py`), paper-trading default, live/gated controls, and explicit operator responsibility for compliance and secure deployment.

@@ -1,0 +1,25 @@
+# Mafutani edge daemon — tick engine + stream gateway on the Pi 5.
+# Install: sudo cp edge/systemd/mafutani-edge.service /etc/systemd/system/
+#          sudo systemctl daemon-reload && sudo systemctl enable --now mafutani-edge
+[Unit]
+Description=Mafutani edge: deterministic tick pipeline + stream gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/mafutani
+ExecStart=/usr/bin/python3 app.py
+Restart=on-failure
+RestartSec=5
+Environment=PORT=8000
+Environment=MAFUTANI_TICKS_ENABLED=1
+Environment=MAFUTANI_TICKS_SOURCE=sim
+Environment=MAFUTANI_TICKS_STORE=questdb
+Environment=MAFUTANI_QUESTDB_ILP_URL=http://127.0.0.1:9000/write?db=mafutani
+# Environment=MAFUTANI_TICKS_SYMBOLS=BTCUSD,ETHUSD,EURUSD
+# Environment=MAFUTANI_CHECKPOINT_URL=https://mafutani.org/api/stream/checkpoints
+# Environment=MAFUTANI_CHECKPOINT_TOKEN=...
+
+[Install]
+WantedBy=multi-user.target

@@ -724,6 +724,86 @@ def build():
     s += [P("Informational only: coordinates are approximate; a listed base does not "
             "imply delivery, custody, title, licensing, or an operating relationship.", "Warnx")]
 
+    s += [PageBreak(), H1("19. Edge tick streaming, Hailo intelligence, and the PiNet cluster")]
+    s += [P("Mafutani's edge stack turns a Raspberry Pi 5 with a Hailo-10H AI hat into a "
+            "deterministic, low-latency market terminal: tick-by-tick streaming replaces "
+            "delayed polling, execution routes through the open-source NautilusTrader "
+            "worker (the MetaTrader 5 bridge is deprecated), and a cluster of Pi-class "
+            "devices contributes low-difficulty shares to the CommCoin chain.")]
+    s += [P("Tick pipeline", "H2x")]
+    s += [P("Canonical tick schema (symbol, venue, bid, ask, last, volume, sequence, "
+            "exchange_ts_ns, ingest_ts_ns) with ring buffers, a fan-out hub with per-client "
+            "backpressure, WebSocket + SSE gateways, and hot stores: rolling SQLite or "
+            "QuestDB ILP on the edge; only aggregated 1m candles are checkpointed into "
+            "Neon, so raw tick volume never touches the relational database.")]
+    s += [P("Offline by design: the seeded simulator and JSONL replay drive streaming, "
+            "backtests and paper trading with zero API keys, so a new deployment works "
+            "end to end on day one and every replay is reproducible bit-for-bit.")]
+    s += [P("Hailo-10H edge intelligence", "H2x")]
+    s += [P("The NPU runs in an asynchronous sidecar: microstructure scoring (spread "
+            "blowouts, tick velocity, volatility regime), local news sentiment, and "
+            "advisory risk signals. When the device or the SDK is absent the same features "
+            "run on CPU -- the telemetry bar reports NPU: HAILO-10H ONLINE, WORKER "
+            "OFFLINE, or CPU FALLBACK, and NPU state can never block tick delivery or "
+            "order execution.")]
+    s += [P("Execution engine", "H2x")]
+    s += [P("Live orders route through NautilusTrader: paper/live separation is enforced "
+            "in the app, the adapter and the worker; acceptance is reported as open, never "
+            "as a fill; a worker 504 means reconcile by order id before retrying. The MT5 "
+            "EA bridge remains only for legacy operators behind an explicit opt-in flag.")]
+    s += [P("PiNet cluster and the machine reward ladder", "H2x")]
+    s += [P("Any device can contribute low-difficulty shares toward the chain tip; every "
+            "share is verified server-side with the chain's own SHAKE256, so a client can "
+            "never forge one. Capture credit is weighted by attested hardware, explicitly "
+            "SBC-first and GPU-last:")]
+    s += [table([
+        ["Machine", "Weight tier"],
+        ["Raspberry Pi + AI hat (Hailo)", "highest (sbc x hat x cluster)"],
+        ["Raspberry Pi + SSD/NVMe", "high (sbc x ssd x cluster)"],
+        ["hatless Raspberry Pi", "high (sbc x cluster)"],
+        ["other SBC", "mid"],
+        ["mobile / tablet (browser miner)", "mid"],
+        ["desktop", "low"],
+        ["Apple silicon (Mac mini)", "low"],
+        ["mini PC / desktop with GPU", "meager"],
+        ["unclassified", "meager"],
+    ], widths=[70 * mm, 82 * mm])]
+    s += [P("Weights are incentive policy for capture-credit attribution, not consensus "
+            "security: attestation is a best-effort device fingerprint. Chain security "
+            "comes from the SHAKE256 proof of work itself. Duty-cycle caps (80% default), "
+            "thermal caps, clamped share difficulty, and strict isolation from live "
+            "execution are enforced, and mining is off until the operator enables it.")]
+    s += [P("Onboarding is one command: the operator issues a one-time invite token, and "
+            "a Pi owner runs curl <edge>/cluster_onboard.sh with their own Tailscale or "
+            "HTTPS path -- no shared secret, no repo clone, no pip. The transparent ladder "
+            "above is published at /api/node/cluster/rewards so users know exactly what "
+            "each machine earns before they buy hardware.")]
+
+    s += [PageBreak(), H1("20. Kenyan securities, accounting, and referral commissions")]
+    s += [P("The securities package models the Kenyan capital-markets workflow: CDS "
+            "accounts (8-digit, shape-validated), an order lifecycle with T+2 settlement "
+            "discipline, corporate actions, NSE reference instruments, and Treasury "
+            "pricing (91/182/364-day bills on true-yield or discount basis; coupon bonds "
+            "with clean price and yield-to-maturity). This is workflow plumbing: a live "
+            "brokerage in Kenya requires Capital Markets Authority licensing and a "
+            "licensed back-office channel -- nothing here substitutes for either.")]
+    s += [P("Double-entry accounting", "H2x")]
+    s += [P("A full double-entry engine with a seeded chart of accounts backs every "
+            "invoice and receipt: postings are atomic and balanced, invoices accrue to "
+            "trade debtors and revenue, receipts settle against cash/bank/M-Pesa, and "
+            "the reports ladder up from a beginner view to a CPA-level view -- trial "
+            "balance, running ledgers, profit and loss, and a simplified balance sheet. "
+            "Document numbers are sequential, and every rendering carries the disclaimer "
+            "that it is operator bookkeeping, not a tax invoice, unless the operator's "
+            "own compliance says otherwise.")]
+    s += [P("Referral commissions", "H2x")]
+    s += [P("Every account tier can invite new users and earn an operator-configured "
+            "MFT commission when the invited user signs up. Commissions are ledger "
+            "entries (pending -> paid), settled through the ordinary wallet path with "
+            "the usual confirmations -- an invitation is not a mint and MFT has no "
+            "guaranteed value. One commission per referee, self-referral refused, and "
+            "codes are per-user random strings shown only to their owner.")]
+
     s += [Spacer(1, 8 * mm),
           P("End of textbook. This document is descriptive, not a solicitation or "
             "financial advice. Verify every operational claim against the running system "

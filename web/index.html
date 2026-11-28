@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="disclaimer" role="banner"><span id="disc-text">NOT FINANCIAL ADVICE. Trading mode is environment-bound: local development is PAPER; hosted deployments are LIVE-ONLY and reject paper orders. Live MT5 orders require the configured bridge, tier permission and explicit confirmation. CommCoin/MFT and M-Pesa off-ramp require the configured chain service; MFT is experimental and you can lose all value. Market data is delayed daily history from Yahoo Finance. Past performance does not predict future results. <a href="#/policies" style="color:inherit;text-decoration:underline">Policies</a></span><button id="disc-close" type="button" aria-label="Dismiss disclaimer" title="Dismiss">×</button></div>
+<div id="disclaimer" role="banner"><span id="disc-text">NOT FINANCIAL ADVICE. Trading mode is environment-bound: local development is PAPER; hosted deployments are LIVE-ONLY and reject paper orders. Live orders require a configured venue (NautilusTrader edge worker / Alpaca; the MT5 bridge is deprecated), tier permission and explicit confirmation. CommCoin/MFT and M-Pesa off-ramp require the configured chain service; MFT is experimental and you can lose all value. Market data: live ticks stream from the edge node when available and degrade to polling on hosted builds; daily history is reference data only. Past performance does not predict future results. <a href="#/policies" style="color:inherit;text-decoration:underline">Policies</a></span><button id="disc-close" type="button" aria-label="Dismiss disclaimer" title="Dismiss">×</button></div>
 <header id="topbar">
   <span id="logo" title="Mafutani Consolidation Trading Application">MAFUTANI</span>
   <button id="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false">☰</button>
@@ -53,6 +53,12 @@
   <a href="#view" class="skip-link no-print">skip to content</a>
   <span><span id="sb-dot" class="sb-dot">●</span> <span id="sb-mode">PAPER</span> <span id="sb-tier" class="sb-tier"></span></span>
   <span>TIER <b id="sb-tier-label">—</b></span>
+  <span id="sb-stream" class="sb-telemetry" title="tick stream mode">STREAM —</span>
+  <span id="sb-tps" class="sb-telemetry" title="ticks per second">0 t/s</span>
+  <span id="sb-latency" class="sb-telemetry" title="end-to-end latency">— ms</span>
+  <span id="sb-engine" class="sb-telemetry" title="execution engine">NAUTILUS —</span>
+  <span id="sb-npu" class="sb-telemetry" title="edge NPU">NPU —</span>
+  <span id="sb-miner" class="sb-telemetry" title="PiNet cluster micro-block worker">PIZERO —</span>
   <span id="sb-clock">--:--:--</span>
   <span class="sb-right"><label style="margin-right:6px">Locale <select id="locale-select" aria-label="Locale"><option value="en">EN</option><option value="sw">SW</option><option value="fr">FR</option><option value="es">ES</option><option value="ar">AR</option><option value="pt">PT</option><option value="de">DE</option><option value="zh">ZH</option><option value="hi">HI</option></select></label> ` terminal · Ctrl+K palette</span>
   <span id="userbox"><span id="user-name"></span> <span id="tier-badge"></span> <button id="terminal-toggle" type="button" aria-expanded="false" title="Toggle OpenTerminal (` or Ctrl+K)">_ Terminal</button> <button id="logout-btn" type="button">Logout</button></span>
@@ -95,6 +101,9 @@
 </aside>
 <script src="terminal.js"></script>
 <script src="palette.js"></script>
+<script src="tickstream.js"></script>
+<script src="shake256.js"></script>
+<script src="microminer.js"></script>
 <!-- wallet.js before app.js: app.js routes on load, and #/wallet needs
      window.MafutaniWallet to already exist or it renders a false
      "module failed to load" error on first paint. -->

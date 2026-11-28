@@ -1,0 +1,26 @@
+# Mafutani PiNet Cluster worker — Pi Zero micro-block miner.
+# Copy this file + edge/microblock/worker.py to the Pi Zero
+# (/etc/systemd/system/ and /home/pi/mafutani-edge-worker/).
+[Unit]
+Description=Mafutani PiNet Cluster micro-block worker (Pi Zero)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/mafutani-edge-worker
+ExecStart=/usr/bin/python3 worker.py
+Restart=on-failure
+RestartSec=15
+Environment=MAFUTANI_MICROBLOCK_ENABLED=1
+Environment=MAFUTANI_CLUSTER_URL=https://edge.mafutani.org
+Environment=MAFUTANI_CLUSTER_TOKEN=CHANGE_ME
+Environment=MAFUTANI_CLUSTER_ID=pi-cluster-a
+Environment=MAFUTANI_MICROBLOCK_DUTY=0.8
+Environment=MAFUTANI_MICROBLOCK_MAX_TEMP_C=75
+# Lightweight by construction: stdlib only, no DB, no model daemons.
+MemoryMax=256M
+CPUQuota=80%
+
+[Install]
+WantedBy=multi-user.target

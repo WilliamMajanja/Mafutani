@@ -131,6 +131,16 @@ window.OpenTerminal = (function () {
     return true;
   }
 
+  function printResult(cmd, res) {
+    // Render a result produced outside the drawer (e.g. a Ctrl+K palette
+    // quick command) into the terminal output, opened if needed.
+    printLine("$ " + (cmd || ""), "term-echo");
+    var out = (res && res.output) ? String(res.output) : "(ok)";
+    printLine(out, res && res.ok ? "" : "term-err");
+    toggle(true);
+  }
+
   return { init: init, toggle: toggle, open: function () { toggle(true); },
-           close: function () { toggle(false); }, run: run, refresh: refreshTape };
+           close: function () { toggle(false); }, run: run,
+           refresh: refreshTape, printResult: printResult };
 })();

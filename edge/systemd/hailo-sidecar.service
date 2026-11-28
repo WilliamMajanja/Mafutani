@@ -1,0 +1,15 @@
+# HailoRT inference sidecar (Pi 5 + Hailo-10H). Gracefully degrades to
+# CPU fallback when /dev/hailo0 or the SDK is absent.
+[Unit]
+Description=Mafutani Hailo-10H inference sidecar
+After=mafutani-edge.service
+
+[Service]
+Type=simple
+WorkingDirectory=/home/pi/mafutani
+ExecStart=/home/pi/mafutani/.venv-edge/bin/python edge/hailo/worker.py --stream-url http://127.0.0.1:8000
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

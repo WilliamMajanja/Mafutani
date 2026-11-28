@@ -52,6 +52,21 @@ window.CommandPalette = (function () {
         items.push({ kind: "analysis", label: "Analyse " + s, hash: "#/analysis/" + encodeURIComponent(s) });
       }
     });
+    // Stream / edge / cluster quick actions (terminal passthrough).
+    var QUICK = [
+      ["Stream status", "stream status"], ["Stream replay", "stream replay"],
+      ["NPU status", "npu status"], ["Engine status", "engine status"],
+      ["Micro-block worker", "microblock status"],
+      ["PiNet cluster", "cluster status"], ["Machine reward ladder", "cluster status"],
+      ["Device attestation", "attest status"],
+      ["Securities overview", "sec status"], ["Trial balance", "trial"],
+      ["My invite code", "referral"],
+    ];
+    QUICK.forEach(function (entry) {
+      if (!ql || entry[0].toLowerCase().indexOf(ql) >= 0) {
+        items.push({ kind: "cmd", label: entry[0], cmd: entry[1] });
+      }
+    });
     items = items.slice(0, 12);
   }
 
@@ -79,9 +94,16 @@ window.CommandPalette = (function () {
   function choose(i) {
     var it = items[i == null ? sel : i];
     if (!it) return;
-    if (it.kind === "term") {
+    if (it.kind === "term" || it.kind === "cmd") {
       runTerminal(it.cmd).then(function (res) {
         el.foot.textContent = (res.ok ? "" : "ERR ") + (res.output || "ok").split("\n")[0];
+        // Surface the full output in the terminal drawer so the operator
+        // can read multi-line telemetry (stream/npu/cluster/...).
+        try {
+          if (window.OpenTerminal && window.OpenTerminal.printResult) {
+            window.OpenTerminal.printResult("$ " + it.cmd, res);
+          }
+        } catch (e) { /* drawer optional */ }
       }).catch(function (e) { el.foot.textContent = "ERR " + e.message; });
       return;
     }

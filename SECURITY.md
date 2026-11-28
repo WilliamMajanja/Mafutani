@@ -57,14 +57,19 @@ Please treat these as high impact:
   off-ramp create/admin submit). **Acceptance is not settlement.** Operators must add
   step-up 2FA, dual control/maker-checker, allowlists, velocity limits, delays,
   out-of-band confirmation, callbacks/reconciliation, and compliance controls.
-- **Chain/consensus/PQC/proofs:** experimental, unaudited; validation bugs may
-  affect integrity or funds.
+- **Chain/consensus/PQC/proofs:** experimental, unaudited; validation bugs may  affect integrity or funds.
 - **PiNet sync/import:** import/pull validates and uses a pragmatic tip-append model;
   peers are untrusted. Admin+CSRF+`confirm:true` required for mutating sync/import APIs
   as implemented. Harden for adversarial/public networks before production use.
+- **Cluster onboarding & mining:** invite tokens are one-time and hash-stored;
+  members authenticate with per-member bearer tokens (revocable) over TLS. Device
+  attestation is a best-effort fingerprint — reward weights are incentive policy,
+  NOT consensus security, and must not be relied on for Sybil protection. Share
+  difficulty is clamped and mining is off by default, isolated from live execution.
 - **Secrets:** never commit `.env`, credentials, Daraja secrets, or wallet seed
   files (`chain/mft.db`, `data/trading.db`, `data/wallets/*seed*.json` are ignored
-  by `.gitignore` patterns where applicable).
+  by `.gitignore` patterns where applicable). Member tokens, invite tokens and
+  cluster secrets are secrets too.
 
 ## Disclosure Guidance
 

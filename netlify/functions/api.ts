@@ -15,6 +15,7 @@ import { currentUser, accountFor } from "./lib/session";
 import { executeOrder, paperEnabled } from "./lib/trading";
 import { runBacktest } from "./lib/backtest";
 import { liveConfigured, liveDisabledReason } from "./lib/mt5";
+import { nautilusConfigured } from "./lib/nautilus";
 import { policies } from "./lib/policies";
 import { wikiArticles } from "./lib/wiki";
 import { logJournal } from "./lib/journal";
@@ -22,6 +23,7 @@ import { fillOrderManually } from "./lib/manual";
 import { alpacaConfigured } from "./lib/alpaca";
 import { venueRegistry, routeLive } from "./lib/venues";
 import { getSetting, getBool, getNumber, allSettings, setSettings } from "./lib/settings";
+import { recordSignup, referralInfo } from "./lib/referrals";
 import { createCashMovement, listCashMovements, listAdminCashMovements, confirmCashMovement, rejectCashMovement, cashReconciliation, MPESA_C2C_NUMBER, MPESA_C2C_NAME } from "./lib/cash";
 
 const router = new Router();
@@ -60,6 +62,78 @@ router.on("GET", "/api/status", async () => {
   checks.storage = process.env.AWS_ENDPOINT_URL_S3 ? "configured" : "missing";
   checks.realtime = process.env.NEON_REALTIME_URL ? "configured" : "missing";
   return json({ ok: checks.db === "up", checks });
+});
+
+/**
+ * Tick-derived candle checkpoints from the edge node.
+ *
+ * Raw ticks never reach Neon: the edge node aggregates ticks into closed
+ * 1m OHLCV candles and POSTs them here in batches. Operator-token gated
+ * (MAFUTANI_CHECKPOINT_TOKEN, constant-time compared); candles are upserted
+ * into the existing candles_1m table through the existing Neon pool, so
+ * the hosted deployment's schema and queries are untouched.
+ */
+router.on("POST", "/api/stream/checkpoints", async ({ req }) => {
+  const expected = process.env.MAFUTANI_CHECKPOINT_TOKEN || "";
+  if (!expected) return error(404, "not found");
+  let body: any;
+  try { body = await readBody(req); } catch { return error(400, "bad request"); }
+  const token = String(body?.token || "");
+  const a = Buffer.from(expected);
+  const b = Buffer.from(token);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return error(403, "bad token");
+  const candles = Array.isArray(body?.candles) ? body.candles : [];
+  if (!candles.length) return json({ ok: true, upserted: 0 });
+  if (candles.length > 5000) return error(400, "too many candles in one batch");
+  const MAX_PER_INSERT = 100;
+  let upserted = 0;
+  try {
+    for (let i = 0; i < candles.length; i += MAX_PER_INSERT) {
+      const slice = candles.slice(i, i + MAX_PER_INSERT);
+      const rows: any = await db()`INSERT INTO candles_1m (symbol, ts, open, high, low, close, volume, source)
+        SELECT * FROM json_to_recordset(${JSON.stringify(slice)}::json)
+        AS x(symbol text, ts bigint, open double precision, high double precision, low double precision, close double precision, volume double precision)
+        ON CONFLICT (symbol, ts) DO UPDATE SET
+          open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
+          close = EXCLUDED.close, volume = EXCLUDED.volume,
+          source = 'ticks'
+        RETURNING id`;
+      upserted += rows.length;
+    }
+  } catch (e) {
+    return error(500, `checkpoint upsert failed: ${(e as Error).message}`);
+  }
+  return json({ ok: true, upserted });
+});
+
+/**
+ * Hosted stream status. A Netlify deployment has no local tick daemon, so
+ * the frontend degrades to polling; this reports that honestly, and
+ * reports the operator-configured edge stream URL when one is set.
+ */
+router.on("GET", "/api/stream/status", async () => {
+  const edgeUrl = process.env.MAFUTANI_STREAM_URL || "";
+  return json({
+    mode: edgeUrl ? "DEGRADED" : "OFFLINE",
+    edge_stream_url: edgeUrl,
+    note: edgeUrl
+      ? "Hosted deployment: connect to the edge stream daemon for live ticks."
+      : "No edge stream daemon configured; the frontend polls /api/quotes.",
+    npu: { mode: "CPU FALLBACK", note: "hosted deployment; no local NPU" },
+    microblock: null,
+    engine: null,
+    ts: Math.floor(Date.now() / 1000),
+  });
+});
+
+router.on("GET", "/api/referrals/me", async ({ req }) => {
+  const user = await currentUser(req);
+  if (!user) return error(401, "unauthorized");
+  try {
+    return json(await referralInfo(Number(user.id)));
+  } catch (e) {
+    return error(500, (e as Error).message);
+  }
 });
 
 router.on("POST", "/api/admin/init", async ({ req }) => {
@@ -125,6 +199,13 @@ router.on("POST", "/api/auth/signup", async ({ req }) => {
     const start = isGlobalAdmin ? 100_000_000 : 10_000;
     await db()`INSERT INTO accounts (user_id, cash, starting_cash) VALUES (${u.id}, ${start}, ${start}) ON CONFLICT (user_id) DO NOTHING`;
     try { await db()`INSERT INTO risk_limits (user_id) VALUES (${u.id}) ON CONFLICT (user_id) DO NOTHING`; } catch { /* optional */ }
+    // Referral: every tier can invite; the inviter earns an
+    // operator-configured MFT commission (ledger entry). Best-effort:
+    // a referral failure never blocks signup.
+    try {
+      const referral = String(body.referral || "").trim();
+      if (referral) await recordSignup(referral, Number(u.id));
+    } catch { /* referrals are additive; signup must not fail on them */ }
 
     const token = newToken();
     const csrf = newCsrf();
@@ -342,15 +423,16 @@ router.on("GET", "/api/live/config", async ({ req }) => {
     `;
     tierEnabled = !!(rows[0] && Number(rows[0].live_enabled));
   }
+  const anyVenue = alpacaConfigured() || nautilusConfigured() || liveConfigured();
   return json({
-    venue: alpacaConfigured() ? "ALPACA" : "MT5",
-    venues: { alpaca: alpacaConfigured(), mt5: liveConfigured() },
-    configured: alpacaConfigured() || liveConfigured(),
-    available: (alpacaConfigured() || liveConfigured()) && tierEnabled,
+    venue: alpacaConfigured() ? "ALPACA" : (nautilusConfigured() ? "NAUTILUS" : "MT5"),
+    venues: { alpaca: alpacaConfigured(), nautilus: nautilusConfigured(), mt5: liveConfigured() },
+    configured: anyVenue,
+    available: anyVenue && tierEnabled,
     tier_enabled: tierEnabled,
-    reason: (alpacaConfigured() || liveConfigured())
+    reason: anyVenue
       ? (tierEnabled ? "" : "live trading is not enabled for this tier")
-      : "ALPACA_API_KEY/SECRET or MT5_BRIDGE_URL is not configured",
+      : "ALPACA_API_KEY/SECRET, NAUTILUS_BRIDGE_URL/TOKEN or MT5_BRIDGE_URL is not configured",
   });
 });
 
@@ -711,10 +793,10 @@ router.on("GET", "/api/portfolio", async ({ req }) => {
       email: user.email,
       display_name: user.display_name || "",
       live_trading_enabled: liveAvailable,
-      live_venue: liveAvailable ? (alpacaConfigured() ? "ALPACA" : (liveConfigured() ? "MT5" : "MANUAL")) : null,
+      live_venue: liveAvailable ? (alpacaConfigured() ? "ALPACA" : (nautilusConfigured() ? "NAUTILUS" : (liveConfigured() ? "MT5" : "MANUAL"))) : null,
       live_reason: liveAvailable
-        ? (alpacaConfigured() || liveConfigured() ? "automated venue available" : "manual execution: admin approves and records the fill")
-        : (anyLive ? "live trading is not enabled for this tier" : "ALPACA_API_KEY/SECRET or MT5_BRIDGE_URL is not configured"),
+        ? (alpacaConfigured() || nautilusConfigured() || liveConfigured() ? "automated venue available" : "manual execution: admin approves and records the fill")
+        : (anyLive ? "live trading is not enabled for this tier" : "ALPACA_API_KEY/SECRET, NAUTILUS_BRIDGE_URL/TOKEN or MT5_BRIDGE_URL is not configured"),
       paper_enabled: paperEnabled(),
       positions,
       fills,

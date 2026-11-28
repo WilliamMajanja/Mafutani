@@ -303,6 +303,15 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/stream/quotes" and method == "GET":
             return self._sse_quotes()
+        if path == "/stream/ticks" and method == "GET":
+            return self._sse_ticks()
+        if path == "/ws/ticks" and method == "GET":
+            return self._ws_ticks()
+        if path == "/cluster_onboard.sh" and method == "GET":
+            # One-command Pi onboarding: curl <edge>/cluster_onboard.sh
+            return self._serve_file(os.path.join(ROOT, "scripts",
+                                                 "cluster_onboard.sh"),
+                                    "text/x-sh")
         if path.startswith("/api/"):
             router = get_router()
             if router is None:
@@ -361,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-                "img-src 'self' data:; connect-src 'self'; font-src 'self' data:; "
+                "img-src 'self' data:; connect-src 'self' ws: wss:; font-src 'self' data:; "
                 "object-src 'none'; base-uri 'none'; form-action 'self'; "
                 "frame-ancestors 'none'")
             if os.environ.get("HTTPS") == "1":
@@ -392,6 +401,55 @@ class Handler(BaseHTTPRequestHandler):
                 audit("security", kind, **fields)
         except Exception:
             pass
+
+    # -- tick stream gateway --------------------------------------------
+    def _gateway(self):
+        """StreamGateway for this process, or None when the tick engine
+        is disabled (Netlify/dev: clients degrade to quote polling)."""
+        try:
+            from ticks.engine import engine_enabled, get_engine
+            from ticks.gateway import StreamGateway
+            from ticks.microblock import get_worker
+            if not engine_enabled():
+                return None
+            return StreamGateway(get_engine(), microblock=get_worker())
+        except Exception:
+            return None
+
+    def _ws_ticks(self):
+        """WebSocket tick session at /ws/ticks (subscribe/unsubscribe)."""
+        gw = self._gateway()
+        if gw is None:
+            self._status_code = 503
+            return self._send_json({"error": "tick engine disabled"}, 503)
+        try:
+            handled = gw.handle_websocket(self)
+            self.close_connection = True
+            return handled
+        except Exception:
+            self.close_connection = True
+            return self._send_json({"error": "websocket error"}, 500)
+
+    def _sse_ticks(self):
+        """SSE tick session at /stream/ticks?symbols=A,B."""
+        gw = self._gateway()
+        if gw is None:
+            self._status_code = 503
+            return self._send_json({"error": "tick engine disabled"}, 503)
+        try:
+            parsed = urllib.parse.urlparse(self.path or "/")
+            qs = urllib.parse.parse_qs(parsed.query or "")
+            raw = qs.get("symbols") or qs.get("symbol") or []
+            symbols = []
+            for item in raw:
+                symbols += [s.strip().upper() for s in
+                            str(item).split(",") if s.strip()]
+            handled = gw.handle_sse(self, symbols=symbols or None)
+            self.close_connection = True
+            return handled
+        except Exception:
+            self.close_connection = True
+            return True
 
     # -- SSE ------------------------------------------------------------
     def _sse_quotes(self):
@@ -463,6 +521,30 @@ class Handler(BaseHTTPRequestHandler):
         return True
 
     # -- static ----------------------------------------------------------
+    def _serve_file(self, fpath, ctype):
+        """Serve one file outside the web root (operator tooling), with
+        the same traversal guards as the static path."""
+        try:
+            fpath = os.path.realpath(fpath)
+            root = os.path.realpath(ROOT)
+            if not fpath.startswith(root + os.sep):
+                return self._send_json({"error": "forbidden"}, 403)
+            with open(fpath, "rb") as f:
+                body = f.read()
+        except Exception:
+            return self._send_json({"error": "not found"}, 404)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")
+            self._security_headers()
+            self.end_headers()
+            self.wfile.write(body)
+        except Exception:
+            pass
+        return True
+
     def _serve_static(self, path):
         rel = urllib.parse.unquote(path)
         if rel == "/":
@@ -838,6 +920,20 @@ def main():
         t = threading.Thread(target=_feed_loop, kwargs={"interval": 30},
                              daemon=True)
         t.start()
+    # Tick engine (opt-in; deterministic simulator by default). This is the
+    # deterministic tick-by-tick streaming pipeline behind /stream/ticks and
+    # /ws/ticks; it never replaces the legacy quote loop above, which stays
+    # authoritative for existing UI paths.
+    try:
+        from ticks.engine import engine_enabled
+        if engine_enabled():
+            from ticks.engine import get_engine
+            _eng = get_engine()
+            _eng.start()
+            print("tick engine started: mode={} source={}".format(
+                _eng.mode(), getattr(_eng.source, "name", "?")))
+    except Exception as e:
+        print("tick engine failed to start: {}".format(e))
     port = int(os.environ.get("PORT", "8000"))
     srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     banner = [

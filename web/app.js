@@ -170,6 +170,25 @@
   }
   function startSSE(onTick) {
     stopSSE();
+    // The tick stream (edge daemon: WebSocket /stream, SSE fallback) is
+    // the high-frequency path. Hosted/Netlify builds have no local daemon
+    // and degrade to the /api/quotes polling below, which stays exactly
+    // as it was. Pages call startSSE(fn) and get ticks from either path.
+    var detach = null;
+    var tsApi = null;
+    if (window.TickStream && window.TickStream.init) {
+      tsApi = window.TickStream.init();
+      state.ts = tsApi;
+      if (tsApi && tsApi.onTick) {
+        detach = tsApi.onTick(function (ev) {
+          var q = ev.tick;
+          if (!q || !q.symbol) return;
+          var prev = state.quotes[q.symbol] || null;
+          state.quotes[q.symbol] = q;
+          onTick && onTick(q, tickBadge(q), prev);
+        });
+      }
+    }
     // Netlify cannot hold an SSE connection open indefinitely, so the quote
     // feed is polled. The function name is kept because every page calls it.
     function poll() {
@@ -200,9 +219,21 @@
         }
       });
     }
-    poll();
-    var timer = setInterval(poll, 10000);
-    state.sse = { close: function () { clearInterval(timer); } };
+    poll();  // immediate first paint
+    var timer = setInterval(function () {
+      // Poll only when the live stream is not delivering: DEGRADED
+      // (no daemon), or the stream went quiet mid-session.
+      var live = false;
+      try {
+        var m = tsApi && tsApi.status ? tsApi.status().mode : null;
+        live = (m === "LIVE" || m === "REPLAY" || m === "SIM");
+      } catch (e) { /* treat as not-live */ }
+      if (!live) poll();
+    }, 10000);
+    state.sse = { close: function () {
+      clearInterval(timer);
+      if (detach) { try { detach(); } catch (e) {} }
+    } };
   }
   function stopSSE() {
     if (state.sse) { try { state.sse.close(); } catch (e) {} state.sse = null; }
@@ -4254,6 +4285,23 @@
       window.CommandPalette.init(function () { return csrfToken; });
       var pb = document.getElementById("palette-btn");
       if (pb) pb.onclick = function () { window.CommandPalette.toggle(); };
+    }
+    // Browser micro-block miner: any device (phone/tablet/desktop) can
+    // probe PiNet cluster shares; tap the PIZERO status chip to toggle.
+    if (window.MafutaniMiner && window.Shake256) {
+      try {
+        window.MafutaniMiner.init(function () { return csrfToken; });
+        var minerChip = document.getElementById("sb-miner");
+        if (minerChip) {
+          minerChip.style.cursor = "pointer";
+          minerChip.title = "Tap to toggle browser micro-block mining";
+          minerChip.onclick = function () {
+            var st = window.MafutaniMiner.status();
+            if (st.running) window.MafutaniMiner.stop();
+            else window.MafutaniMiner.start();
+          };
+        }
+      } catch (e) { /* miner optional */ }
     }
     var navToggle = document.getElementById("nav-toggle");
     var navEl = document.getElementById("nav");

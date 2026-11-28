@@ -13,8 +13,13 @@ run inside a Netlify Function. This file is the checklist for turning them on.
 | `ADMIN_SETUP_TOKEN` | Header `x-admin-token` for `/api/admin/init` and `/api/admin/seed` |
 | `GLOBAL_ADMIN_EMAILS` | Comma-separated bootstrap admin emails |
 | `GLOBAL_ADMIN_PASSWORD` | Bootstrap password used by the seed endpoint |
-| `MT5_BRIDGE_URL` | HTTPS URL of the MT5 bridge (live orders) |
-| `MT5_BRIDGE_TOKEN` | Shared bridge token |
+| `MT5_BRIDGE_URL` | HTTPS URL of the MT5 bridge (DEPRECATED — legacy only) |
+| `MT5_BRIDGE_TOKEN` | Shared bridge token (DEPRECATED — legacy only) |
+| `NAUTILUS_BRIDGE_URL` | HTTPS URL of the NautilusTrader edge worker (supported live path) |
+| `NAUTILUS_BRIDGE_TOKEN` | Shared worker token |
+| `MAFUTANI_CHECKPOINT_TOKEN` | Operator secret for `POST /api/stream/checkpoints` (edge candle batches) |
+| `MAFUTANI_STREAM_URL` | Optional public edge gateway for hosted frontend streaming |
+| `MAFUTANI_REFERRAL_COMMISSION_MFT` | MFT commission per referred signup (default 10) |
 | `CHAIN_API_URL` | HTTPS URL of the Python CommCoin service |
 | `CHAIN_API_TOKEN` | Shared token for the chain service, if configured |
 

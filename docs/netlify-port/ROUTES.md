@@ -3,6 +3,18 @@
 All routes are now ported to netlify/functions/api.ts (full implementation or functional stub).
 Deferred routes (chain, node, compositor, terminal, brokers, offramp, positions/flatten) remain on the Python backend.
 
+## Edge-stream routes (hosted side, additive)
+- `POST /api/stream/checkpoints` — operator-token-gated (`MAFUTANI_CHECKPOINT_TOKEN`, constant-time compare); batched 1m-candle upserts from the edge node into `candles_1m` through the existing Neon pool (`UNIQUE(symbol,ts)`). Raw ticks never touch Neon.
+- `GET /api/stream/status` — honest hosted telemetry: `DEGRADED` (edge URL configured) or `OFFLINE`; NPU always `CPU FALLBACK` on hosted.
+
+## Referrals (hosted side)
+- `GET /api/referrals/me` — any tier: code + MFT commission ledger (pending/paid).
+- Signup accepts `referral` (referral code) and records the operator-configured MFT commission.
+- Referral tables ship in `lib/schema.ts` (`referrals`, `referral_commissions`); created by `/api/admin/init` like everything else.
+
+## Live routing order (hosted side)
+Alpaca → **NautilusTrader worker** (`lib/nautilus.ts`, `NAUTILUS_BRIDGE_URL/TOKEN`) → MT5 (`lib/mt5.ts`, **deprecated**, kept for legacy operators). See `lib/venues.ts`.
+
 ## Ported (full or stub)
 - Auth: signup, login, logout, 2fa (setup/enable/disable), config
 - Market data: symbols, quotes, quote, markets, exchanges, candles

@@ -1958,6 +1958,89 @@ class Router:
         # openterminal
         if path == "/api/terminal/command" and method == "POST":
             return self._terminal_command(conn, h)
+        # tick stream gateway (edge node)
+        if path == "/api/stream/status" and method == "GET":
+            return self._stream_status(conn, h)
+        if path == "/api/stream/replay" and method == "POST":
+            return self._stream_replay(conn, h)
+        if path == "/api/stream/checkpoints" and method == "POST":
+            return self._stream_checkpoints(conn, h)
+        # PiNet cluster (SBC-first, cross-device micro-block share mining)
+        if path == "/api/node/cluster/status" and method == "GET":
+            return self._cluster_status(h)
+        if path == "/api/node/cluster/enroll" and method == "POST":
+            return self._cluster_enroll(conn, h)
+        if path == "/api/node/cluster/job" and method == "GET":
+            return self._cluster_job(conn, h)
+        if path == "/api/node/cluster/share" and method == "POST":
+            return self._cluster_share(conn, h)
+        if path == "/api/node/cluster/report" and method == "POST":
+            return self._cluster_report(h)
+        if path == "/api/node/cluster/start" and method == "POST":
+            return self._cluster_control(conn, h, "start")
+        if path == "/api/node/cluster/stop" and method == "POST":
+            return self._cluster_control(conn, h, "stop")
+        if path == "/api/node/cluster/invites" and method == "POST":
+            return self._cluster_invite_create(conn, h)
+        if path == "/api/node/cluster/invites" and method == "GET":
+            return self._cluster_invites_list(conn, h)
+        if path == "/api/node/cluster/redeem" and method == "POST":
+            return self._cluster_redeem(conn, h)
+        if path == "/api/node/cluster/rewards" and method == "GET":
+            return self._cluster_rewards(h)
+        if path == "/api/node/cluster/token/revoke" and method == "POST":
+            return self._cluster_token_revoke(conn, h)
+        # referrals (every tier can invite; MFT commission ledger)
+        if path == "/api/referrals/me" and method == "GET":
+            return self._referrals_me(conn, h)
+        if path == "/api/admin/referrals" and method == "GET":
+            return self._referrals_admin_list(conn, h)
+        if path.startswith("/api/admin/referrals/") and method == "POST":
+            return self._referrals_admin_settle(conn, h, path)
+        # securities & accounting (Kenyan capital-markets workflow layer)
+        if path == "/api/securities/overview" and method == "GET":
+            return self._securities_overview(h)
+        if path == "/api/securities/cds/accounts" and method == "GET":
+            return self._securities_cds_list(h, qs)
+        if path == "/api/securities/cds/accounts" and method == "POST":
+            return self._securities_cds_create(conn, h)
+        if path == "/api/securities/orders" and method == "GET":
+            return self._securities_orders_list(conn, h, qs)
+        if path == "/api/securities/orders" and method == "POST":
+            return self._securities_order_place(conn, h)
+        if path.startswith("/api/securities/orders/") and \
+                path.endswith("/state") and method == "POST":
+            return self._securities_order_state(conn, h, path)
+        if path == "/api/securities/settlements" and method == "GET":
+            return self._securities_settlements(conn, h, qs)
+        if path.startswith("/api/securities/settlements/") and \
+                method == "POST":
+            return self._securities_settle(conn, h, path)
+        if path == "/api/securities/corporate_actions" and method == "GET":
+            return self._securities_ca_list(h, qs)
+        if path == "/api/securities/corporate_actions" and method == "POST":
+            return self._securities_ca_create(conn, h)
+        if path == "/api/securities/treasury/price" and method == "GET":
+            return self._securities_treasury_price(h, qs)
+        if path == "/api/securities/accounting/overview" and method == "GET":
+            return self._securities_accounting_overview(conn, h, qs)
+        if path == "/api/securities/accounting/invoices" and method == "GET":
+            return self._securities_invoices_list(conn, h)
+        if path == "/api/securities/accounting/invoices" and method == "POST":
+            return self._securities_invoice_create(conn, h)
+        if path == "/api/securities/accounting/receipts" and method == "GET":
+            return self._securities_receipts_list(conn, h)
+        if path == "/api/securities/accounting/receipts" and method == "POST":
+            return self._securities_receipt_create(conn, h)
+        if path.startswith("/api/securities/accounting/ledger/") and \
+                method == "GET":
+            return self._securities_ledger(conn, h, path)
+        if path.startswith("/api/securities/accounting/reports/") and \
+                method == "GET":
+            return self._securities_report(conn, h, path)
+        if path.startswith("/api/securities/documents/") and \
+                method == "GET":
+            return self._securities_document(conn, h, qs, path)
         # broker layer
         if path == "/api/brokers" and method == "GET":
             return self._brokers_list(conn, h)
@@ -2302,6 +2385,20 @@ class Router:
                 "INSERT INTO users (email, password_hash, tier) VALUES (?, ?, 'Free')",
                 (email, pwh))
             uid = cur.lastrowid
+            # Referral: any tier can invite; the inviter earns an
+            # operator-configured MFT commission (ledger entry, settled
+            # through the ordinary wallet path). Best-effort: a referral
+            # failure never blocks signup.
+            try:
+                ref = str((data or {}).get("referral", "")).strip()
+                if ref:
+                    from core.referrals import record_signup
+                    ok, why = record_signup(conn, ref, uid)
+                    if ok:
+                        _audit(conn, uid, "auth.signup_referral", "", "Free",
+                               {"referral": ref[:32]})
+            except Exception:
+                pass
             cs = fns.get("create_session")
             if cs is None:
                 import secrets as _s2
@@ -3536,6 +3633,824 @@ class Router:
             return _err(h, "terminal error: {}".format(e), 500)
         return _send_json(h, {"ok": bool(ok), "output": str(output),
                               "data": tdata})
+
+    # -- tick stream gateway -------------------------------------------
+    def _stream_status(self, conn, h):
+        """Engine + NPU + micro-block telemetry for the status bar."""
+        try:
+            from ticks.engine import engine_enabled, get_engine
+            from ticks.gateway import StreamGateway
+            from ticks.microblock import get_worker
+            engine = get_engine() if engine_enabled() else None
+            gw = StreamGateway(engine, microblock=get_worker())
+            st = gw.status()
+            st["enabled"] = engine_enabled()
+            if engine is None:
+                st["stream"] = {"mode": "OFFLINE",
+                                "note": "tick engine disabled (set "
+                                        "MAFUTANI_TICKS_ENABLED=1)"}
+            return _send_json(h, st)
+        except Exception as e:
+            return _err(h, "stream status failed: {}".format(e), 500)
+
+    def _stream_replay(self, conn, h):
+        """Swap the engine onto a JSONL tick tape (auth + CSRF)."""
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        path = str((data or {}).get("path", "")).strip()
+        if not path:
+            return _err(h, "path required")
+        if "/" not in path and "\\" not in path:
+            # Relative paths resolve under data/tapes/ so a client cannot
+            # reach arbitrary files by name.
+            import os as _os
+            path = _os.path.join("data", "tapes", path)
+        try:
+            from ticks.engine import engine_enabled, get_engine
+            from ticks.gateway import StreamGateway
+            if not engine_enabled():
+                return _err(h, "tick engine disabled", 409)
+            gw = StreamGateway(get_engine())
+            ok, msg = gw.start_replay(path,
+                                      realtime=bool((data or {}).get(
+                                          "realtime", False)))
+            return _send_json(h, {"ok": ok, "message": msg},
+                              200 if ok else 409)
+        except Exception as e:
+            return _err(h, "replay failed: {}".format(e), 500)
+
+    def _stream_checkpoints(self, conn, h):
+        """Self-hosted twin of the Netlify checkpoint endpoint.
+
+        Accepts aggregated candle batches from the edge node and upserts
+        them into the local candles_1m table -- the same aggregation the
+        hosted deployment performs into Neon, so an edge node can point
+        MAFUTANI_CHECKPOINT_URL at either deployment unchanged.
+        Operator-token gated (constant-time compare).
+        """
+        import hmac as _hmac
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        expected = str(os.environ.get("MAFUTANI_CHECKPOINT_TOKEN", ""))
+        if not expected:
+            return _err(h, "checkpoint ingestion not configured", 404)
+        supplied = str((data or {}).get("token", ""))
+        if not _hmac.compare_digest(expected, supplied):
+            return _err(h, "bad token", 403)
+        candles = (data or {}).get("candles") or []
+        if not isinstance(candles, list) or not candles:
+            return _send_json(h, {"ok": True, "upserted": 0})
+        if len(candles) > 5000:
+            return _err(h, "too many candles in one batch", 400)
+        upserted = 0
+        for c in candles[:5000]:
+            try:
+                conn.execute(
+                    "INSERT INTO candles_1m (symbol, ts, open, high, low,"
+                    " close, volume, source) VALUES (?,?,?,?,?,?,?, 'ticks')"
+                    " ON CONFLICT(symbol, ts) DO UPDATE SET"
+                    " open = excluded.open, high = excluded.high,"
+                    " low = excluded.low, close = excluded.close,"
+                    " volume = excluded.volume, source = 'ticks'",
+                    (str(c.get("symbol") or "").upper(),
+                     int(c.get("ts") or 0), float(c.get("open") or 0),
+                     float(c.get("high") or 0), float(c.get("low") or 0),
+                     float(c.get("close") or 0), float(c.get("volume") or 0)))
+                upserted += 1
+            except Exception:
+                continue
+        conn.commit()
+        return _send_json(h, {"ok": True, "upserted": upserted})
+
+    # -- PiNet cluster ----------------------------------------------------
+    @staticmethod
+    def _cluster_token_ok(h, data=None):
+        """Worker auth: the global cluster shared secret
+        (MAFUTANI_CLUSTER_TOKEN), or a per-member bearer token issued by
+        an invite redemption (onboarding without a shared secret).
+        Absence of both means worker endpoints are indistinguishable from
+        missing routes for anonymous callers."""
+        import hmac as _hmac
+        expected = os.environ.get("MAFUTANI_CLUSTER_TOKEN", "")
+        if expected:
+            supplied = (h.headers.get("X-Mafutani-Token", "")
+                        if hasattr(h, "headers") else "")
+            if _hmac.compare_digest(expected, supplied):
+                return True
+        # Per-member bearer token: X-Member-Id + X-Member-Token headers
+        # (or Authorization: Bearer), with member_id echoed in the body.
+        member_id = ""
+        if isinstance(data, dict):
+            member_id = str(data.get("member_id") or "")
+        if hasattr(h, "headers"):
+            member_id = member_id or str(h.headers.get("X-Member-Id", ""))
+            token = (h.headers.get("X-Member-Token", "")
+                     or str(h.headers.get("Authorization", ""))
+                     .replace("Bearer", "").strip())
+        else:
+            token = ""
+        if member_id and token:
+            try:
+                from node.cluster import get_registry
+                return bool(get_registry().verify_member_token(
+                    member_id, token))
+            except Exception:
+                return False
+        return False
+
+    def _cluster_status(self, h):
+        try:
+            from node.cluster import get_registry
+            return _send_json(h, get_registry().status())
+        except Exception as e:
+            return _err(h, "cluster unavailable: {}".format(e), 500)
+
+    def _cluster_enroll(self, conn, h):
+        """Enroll this device (auth + CSRF, or cluster token for workers)."""
+        worker_ok = self._cluster_token_ok(h)
+        if not worker_ok:
+            user, sess = self._require_user(conn, h)
+            if user is None:
+                return True
+            if not self._require_csrf(conn, h, sess):
+                return True
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from node import attestation as _att
+            from node.cluster import get_registry
+            client = {"ua_class": _att.classify_ua(
+                h.headers.get("User-Agent", "") if hasattr(h, "headers")
+                else "")}
+            att = data.get("attestation") or {}
+            if not isinstance(att, dict):
+                att = {}
+            att.update(client)
+            member_id, row = get_registry().enroll(
+                data.get("name") or "device",
+                device_class=data.get("device_class"),
+                cluster_id=data.get("cluster_id") or "",
+                attestation=att)
+            return _send_json(h, {"ok": True, "member_id": member_id,
+                                  "member": row})
+        except Exception as e:
+            return _err(h, "enroll failed: {}".format(e), 500)
+
+    def _cluster_job(self, conn, h):
+        """Current share job (auth'd session OR cluster/member token --
+        workers fetch their work here)."""
+        worker_ok = self._cluster_token_ok(h)
+        if not worker_ok:
+            user, _sess = self._require_user(conn, h)
+            if user is None:
+                return True
+        try:
+            from node.cluster import get_registry
+            reg = get_registry()
+            job = reg.current_job()
+            if job is None:
+                try:
+                    job = reg.publish_job()
+                except Exception as e:
+                    return _err(h, "no job available: {}".format(e), 409)
+            return _send_json(h, {"ok": True, "job": job})
+        except Exception as e:
+            return _err(h, "job failed: {}".format(e), 500)
+
+    def _cluster_share(self, conn, h):
+        """Submit a share (auth + CSRF, or cluster/member token).
+        Verified with the chain's own SHAKE256 PoW server-side -- clients
+        can never fake a share."""
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        worker_ok = self._cluster_token_ok(h, data)
+        if not worker_ok:
+            user, sess = self._require_user(conn, h)
+            if user is None:
+                return True
+            if not self._require_csrf(conn, h, sess):
+                return True
+        try:
+            from node.cluster import get_registry
+            res = get_registry().submit_share(
+                data.get("job_id"), data.get("member_id"),
+                data.get("nonce"))
+            if not res.get("ok"):
+                return _send_json(h, res, 400)
+            return _send_json(h, res)
+        except Exception as e:
+            return _err(h, "share rejected: {}".format(e), 400)
+
+    def _cluster_report(self, h):
+        """Worker telemetry heartbeat (cluster or member token)."""
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        if not self._cluster_token_ok(h, data):
+            return _err(h, "not found", 404)
+        member_id = str(data.get("member_id", ""))
+        if not member_id:
+            return _err(h, "member_id required", 400)
+        try:
+            from node.cluster import get_registry
+            row = get_registry().report(member_id, data.get("telemetry") or {})
+            if row is None:
+                return _err(h, "unknown member", 404)
+            return _send_json(h, {"ok": True, "member": row})
+        except Exception as e:
+            return _err(h, "report failed: {}".format(e), 500)
+
+    def _cluster_control(self, conn, h, action):
+        """Admin-only start/stop of cluster mining."""
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        try:
+            from ticks.microblock import get_worker
+            worker = get_worker()
+            st = worker.start() if action == "start" else worker.stop()
+            return _send_json(h, {"ok": True, "action": action,
+                                  "status": st})
+        except Exception as e:
+            return _err(h, "cluster {} failed: {}".format(e, action), 500)
+
+    def _cluster_invite_create(self, conn, h):
+        """Admin: issue a one-time onboarding invite token.
+
+        The plaintext token is returned exactly once (only its hash is
+        stored). Hand it to the Pi owner; they run the one-command
+        onboarding script, which redeems it for a per-member bearer
+        token -- no shared cluster secret ever changes hands."""
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from node.cluster import get_registry
+            inv = get_registry().create_invite(
+                cluster_id=data.get("cluster_id", ""),
+                max_uses=data.get("max_uses", 1),
+                ttl_s=data.get("ttl_s", 86400),
+                created_by=str(_row_to_dict(user).get("email") or ""))
+            return _send_json(h, {"ok": True, **inv})
+        except Exception as e:
+            return _err(h, "invite failed: {}".format(e), 500)
+
+    def _cluster_invites_list(self, conn, h):
+        user, _sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        try:
+            from node.cluster import get_registry
+            return _send_json(h, {"invites": get_registry().invites()})
+        except Exception as e:
+            return _err(h, "invites failed: {}".format(e), 500)
+
+    def _cluster_redeem(self, conn, h):
+        """Public onboarding endpoint: the invite token IS the
+        credential. Redeems into membership + a per-member bearer token
+        (shown exactly once). Rate-limit the path so invite tokens cannot
+        be brute-forced (they are 192-bit random values; the limit is a
+        backstop, not the defense)."""
+        try:
+            from core.rate_limit import RateLimiter
+            key = "cluster-redeem:{}".format(
+                h.headers.get("X-Forwarded-For", "") if hasattr(h, "headers")
+                else "")
+            if not RateLimiter(10).allowed(key or "local", 10):
+                return _err(h, "rate limited", 429)
+        except Exception:
+            pass
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        token = str(data.get("invite_token") or "")
+        if not token:
+            return _err(h, "invite_token required", 400)
+        try:
+            from node.cluster import get_registry
+            mid, member_token, member = get_registry().redeem_invite(
+                token, name=data.get("name", "device"),
+                attestation=data.get("attestation") or {},
+                member_id=data.get("member_id"))
+            return _send_json(h, {
+                "ok": True, "member_id": mid,
+                "member_token": member_token,
+                "member": member,
+                "note": ("Member token shown once; send it with "
+                         "X-Member-Id/X-Member-Token on worker calls."),
+            })
+        except Exception as e:
+            return _err(h, "redeem failed: {}".format(e), 403)
+
+    def _cluster_token_revoke(self, conn, h):
+        """Admin: revoke one member's bearer token (kick a Pi without
+        touching the rest of the cluster)."""
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        member_id = str((data or {}).get("member_id", ""))
+        if not member_id:
+            return _err(h, "member_id required", 400)
+        try:
+            from node.cluster import get_registry
+            get_registry().revoke_member_token(member_id)
+            return _send_json(h, {"ok": True, "member_id": member_id})
+        except Exception as e:
+            return _err(h, "revoke failed: {}".format(e), 500)
+
+    def _cluster_rewards(self, h):
+        """Public: which machines earn which block-reward weights. This
+        is the transparency surface users see before buying hardware."""
+        try:
+            from node.cluster import reward_matrix, get_registry
+            return _send_json(h, {
+                "reward_matrix": reward_matrix(),
+                "live": get_registry().status(),
+            })
+        except Exception as e:
+            return _err(h, "rewards unavailable: {}".format(e), 500)
+
+    def _referrals_me(self, conn, h):
+        """Any tier: show my referral code + MFT commission ledger."""
+        user, _sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        try:
+            from core.referrals import referral_info
+            return _send_json(h, referral_info(conn, _row_to_dict(user)
+                                               .get("id")))
+        except Exception as e:
+            return _err(h, "referrals failed: {}".format(e), 500)
+
+    def _referrals_admin_list(self, conn, h):
+        user, _sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        try:
+            from core.referrals import list_commissions
+            return _send_json(h, {"commissions":
+                                  list_commissions(conn)})
+        except Exception as e:
+            return _err(h, "referrals failed: {}".format(e), 500)
+
+    def _referrals_admin_settle(self, conn, h, path):
+        """Admin: settle a commission (bookkeeping; the MFT transfer
+        itself goes through the ordinary wallet path with its own
+        confirmations)."""
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        try:
+            cid = int(path.rstrip("/").split("/")[-1])
+        except (IndexError, ValueError):
+            return _err(h, "bad commission id", 400)
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from core.referrals import settle
+            row = settle(conn, cid, outcome=data.get("outcome", "paid"),
+                         note=data.get("note", ""))
+            if row is None:
+                return _err(h, "unknown commission", 404)
+            return _send_json(h, {"ok": True, "commission": row})
+        except Exception as e:
+            return _err(h, "settle failed: {}".format(e), 400)
+
+    # -- securities & accounting -----------------------------------------
+    @staticmethod
+    def _skill_level(conn, h, qs=None):
+        """View tier for accounting surfaces: query `level` (clamped 1..5)
+        overrides the tier default (Admin/Institutional -> 5, Pro -> 4,
+        Free -> 1). A view gate, not a permission gate."""
+        qs = qs or {}
+        try:
+            lvl = int((qs.get("level") or [None])[0])
+            return max(1, min(5, lvl))
+        except (TypeError, ValueError):
+            pass
+        try:
+            from routes import _get_user_and_session
+            user, _sess = _get_user_and_session(conn, h)
+            tier = str(_row_to_dict(user).get("tier", "Free")) if user \
+                else "Free"
+        except Exception:
+            tier = "Free"
+        if tier in ("Admin", "Institutional"):
+            return 5
+        if tier == "Pro":
+            return 4
+        return 1
+
+    def _securities_overview(self, h):
+        try:
+            from securities import nse, skill, treasury
+            from securities.cdsc import get_depository
+            from securities.accounting import get_engine
+            return _send_json(h, {
+                "cdsc": get_depository().status(),
+                "accounting": {"trial": get_engine().trial_balance()},
+                "skill_levels": skill.describe(),
+                "nse": {"catalogue": nse.catalogue(),
+                        "note": nse.note()},
+                "treasury": treasury.instrument_note(),
+            })
+        except Exception as e:
+            return _err(h, "securities overview failed: {}".format(e), 500)
+
+    def _securities_cds_list(self, h, qs):
+        try:
+            from securities.cdsc import get_depository
+            return _send_json(h, {"accounts": get_depository().accounts()})
+        except Exception as e:
+            return _err(h, "cds list failed: {}".format(e), 500)
+
+    def _securities_cds_create(self, conn, h):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from securities.cdsc import get_depository
+            row = get_depository().add_account(
+                data.get("number"), data.get("name"),
+                investor_type=data.get("investor_type", "retail"),
+                broker_code=data.get("broker_code", ""),
+                details=data.get("details"))
+            return _send_json(h, {"ok": True, "account": row})
+        except Exception as e:
+            return _err(h, "cds account create failed: {}".format(e), 400)
+
+    def _securities_orders_list(self, conn, h, qs):
+        user, _sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        try:
+            from securities.cdsc import get_depository
+            acct = (qs.get("cds_account") or [None])[0]
+            return _send_json(h, {"orders": get_depository().orders(
+                cds_account=acct)})
+        except Exception as e:
+            return _err(h, "orders list failed: {}".format(e), 500)
+
+    def _securities_order_place(self, conn, h):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from securities.cdsc import get_depository
+            row = get_depository().place_order(
+                data.get("cds_account"), data.get("symbol"),
+                data.get("side"), data.get("qty"), data.get("price"),
+                instrument_class=data.get("instrument_class", "equity"),
+                ref=data.get("ref", ""))
+            return _send_json(h, {"ok": True, "order": row})
+        except Exception as e:
+            return _err(h, "order failed: {}".format(e), 400)
+
+    def _securities_order_state(self, conn, h, path):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        try:
+            order_id = int(path.rstrip("/").split("/")[-2])
+        except (IndexError, ValueError):
+            return _err(h, "bad order id", 400)
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        try:
+            from securities.cdsc import get_depository
+            row = get_depository().set_order_state(
+                order_id, (data or {}).get("state"))
+            return _send_json(h, {"ok": True, "order": row})
+        except Exception as e:
+            return _err(h, "order state failed: {}".format(e), 400)
+
+    def _securities_settlements(self, conn, h, qs):
+        user, _sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        try:
+            from securities.cdsc import get_depository
+            state = (qs.get("state") or [None])[0]
+            return _send_json(h, {"settlements": get_depository().settlements(
+                state=state)})
+        except Exception as e:
+            return _err(h, "settlements failed: {}".format(e), 500)
+
+    def _securities_settle(self, conn, h, path):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        try:
+            sid = int(path.rstrip("/").split("/")[-1])
+        except (IndexError, ValueError):
+            return _err(h, "bad settlement id", 400)
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from securities.cdsc import get_depository
+            row = get_depository().settle(
+                sid, outcome=data.get("outcome", "settled"),
+                notes=data.get("notes", ""))
+            return _send_json(h, {"ok": True, "settlement": row})
+        except Exception as e:
+            return _err(h, "settle failed: {}".format(e), 400)
+
+    def _securities_ca_list(self, h, qs):
+        try:
+            from securities.cdsc import get_depository
+            sym = (qs.get("symbol") or [None])[0]
+            return _send_json(h, {"actions": get_depository()
+                                  .corporate_actions(symbol=sym)})
+        except Exception as e:
+            return _err(h, "corporate actions failed: {}".format(e), 500)
+
+    def _securities_ca_create(self, conn, h):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from securities.cdsc import get_depository
+            row = get_depository().add_corporate_action(
+                data.get("symbol"), data.get("kind"), data.get("ex_date"),
+                data.get("record_date"), ratio=data.get("ratio", ""),
+                amount=data.get("amount", 0.0),
+                currency=data.get("currency", "KES"),
+                details=data.get("details"))
+            return _send_json(h, {"ok": True, "action": row})
+        except Exception as e:
+            return _err(h, "corporate action failed: {}".format(e), 400)
+
+    def _securities_treasury_price(self, h, qs):
+        """Public pure-math pricing: tbill or bond."""
+        try:
+            from securities import treasury as t
+            kind = str((qs.get("kind") or ["tbill"])[0]).lower()
+            if kind == "tbill":
+                rate = float((qs.get("rate") or [0])[0])
+                days = int((qs.get("days") or [91])[0])
+                basis = str((qs.get("basis") or ["true_yield"])[0])
+                price = t.tbill_price(rate, days, basis=basis)
+                return _send_json(h, {"kind": "tbill", "rate": rate,
+                                      "days": days, "basis": basis,
+                                      "price_per_100": price,
+                                      "yield_from_price":
+                                          t.tbill_yield(price, days,
+                                                        basis=basis)})
+            if kind == "bond":
+                coupon = float((qs.get("coupon") or [0])[0])
+                years = float((qs.get("years") or [1])[0])
+                if (qs.get("rate") or [None])[0] is not None:
+                    rate = float((qs.get("rate") or [0])[0])
+                    return _send_json(h, {"kind": "bond", "coupon": coupon,
+                                          "years": years, "rate": rate,
+                                          "clean_price": t.bond_price(
+                                              rate, coupon, years)})
+                price = float((qs.get("price") or [0])[0])
+                return _send_json(h, {"kind": "bond", "coupon": coupon,
+                                      "years": years, "price": price,
+                                      "ytm": t.bond_yield(
+                                          price, coupon, years)})
+            return _err(h, "kind must be tbill|bond", 400)
+        except Exception as e:
+            return _err(h, "treasury price failed: {}".format(e), 400)
+
+    def _securities_accounting_overview(self, conn, h, qs):
+        user, _sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        lvl = self._skill_level(conn, h, qs)
+        try:
+            from securities import skill
+            from securities.accounting import get_engine
+            eng = get_engine()
+            out = {"level": lvl, "levels": skill.describe(),
+                   "accounts": eng.accounts()}
+            if skill.allowed(lvl, "trial_balance"):
+                out["trial_balance"] = eng.trial_balance()
+            if skill.allowed(lvl, "profit_and_loss"):
+                out["profit_and_loss"] = eng.profit_and_loss()
+            if skill.allowed(lvl, "balance_sheet"):
+                out["balance_sheet"] = eng.balance_sheet()
+            if skill.allowed(lvl, "journal"):
+                out["journals"] = eng.journals(limit=50)
+            return _send_json(h, out)
+        except Exception as e:
+            return _err(h, "accounting overview failed: {}".format(e), 500)
+
+    def _securities_invoices_list(self, conn, h):
+        user, _sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        try:
+            from securities.accounting import get_engine
+            return _send_json(h, {"invoices": get_engine().invoices()})
+        except Exception as e:
+            return _err(h, "invoices failed: {}".format(e), 500)
+
+    def _securities_invoice_create(self, conn, h):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from securities.accounting import get_engine
+            ud = _row_to_dict(user)
+            inv = get_engine().create_invoice(
+                data.get("customer"), data.get("items") or [],
+                due_days=data.get("due_days", 14),
+                vat_rate=data.get("vat_rate"),
+                operator=str(ud.get("email") or ""),
+                notes=data.get("notes", ""),
+                customer_ref=data.get("customer_ref", ""))
+            return _send_json(h, {"ok": True, "invoice": inv})
+        except Exception as e:
+            return _err(h, "invoice failed: {}".format(e), 400)
+
+    def _securities_receipts_list(self, conn, h):
+        user, _sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        try:
+            from securities.accounting import get_engine
+            return _send_json(h, {"receipts": get_engine().receipts()})
+        except Exception as e:
+            return _err(h, "receipts failed: {}".format(e), 500)
+
+    def _securities_receipt_create(self, conn, h):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from securities.accounting import get_engine
+            ud = _row_to_dict(user)
+            rcp = get_engine().create_receipt(
+                data.get("invoice_number"), data.get("amount"),
+                method=data.get("method", "cash"),
+                operator=str(ud.get("email") or ""))
+            return _send_json(h, {"ok": True, "receipt": rcp})
+        except Exception as e:
+            return _err(h, "receipt failed: {}".format(e), 400)
+
+    def _securities_ledger(self, conn, h, path):
+        user, _sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        code = path.rstrip("/").split("/")[-1]
+        try:
+            from securities import skill
+            from securities.accounting import get_engine
+            lvl = self._skill_level(conn, h)
+            if not skill.allowed(lvl, "ledger"):
+                return _err(h, "ledger requires skill level 2+ "
+                              "(pass ?level=2..5)", 403)
+            return _send_json(h, get_engine().ledger(code))
+        except Exception as e:
+            return _err(h, "ledger failed: {}".format(e), 400)
+
+    def _securities_report(self, conn, h, path):
+        user, _sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        report = path.rstrip("/").split("/")[-1]
+        try:
+            from securities import skill
+            from securities.accounting import get_engine
+            eng = get_engine()
+            lvl = self._skill_level(conn, h)
+            if report == "trial_balance":
+                if not skill.allowed(lvl, "trial_balance"):
+                    return _err(h, "requires skill level 3+", 403)
+                return _send_json(h, eng.trial_balance())
+            if report == "profit_and_loss":
+                if not skill.allowed(lvl, "profit_and_loss"):
+                    return _err(h, "requires skill level 4+", 403)
+                return _send_json(h, eng.profit_and_loss())
+            if report == "balance_sheet":
+                if not skill.allowed(lvl, "balance_sheet"):
+                    return _err(h, "requires skill level 4+", 403)
+                return _send_json(h, eng.balance_sheet())
+            if report == "journals":
+                if not skill.allowed(lvl, "journal"):
+                    return _err(h, "requires skill level 2+", 403)
+                return _send_json(h, {"journals": eng.journals()})
+            return _err(h, "unknown report '{}'".format(report), 404)
+        except Exception as e:
+            return _err(h, "report failed: {}".format(e), 400)
+
+    def _securities_document(self, conn, h, qs, path):
+        """Rendered invoice/receipt (text or html)."""
+        try:
+            from securities.accounting import get_engine
+            from securities import documents as docs
+        except Exception as e:
+            return _err(h, "documents unavailable: {}".format(e), 500)
+        parts = [p for p in path.split("/") if p]
+        if len(parts) < 4:
+            return _err(h, "bad document path (use /documents/"
+                          "{invoice|receipt}/<number>)", 400)
+        kind, number = parts[3], parts[4]
+        fmt = str((qs.get("fmt") or ["text"])[0])
+        if kind == "invoice":
+            inv = get_engine().invoice(number)
+            if inv is None:
+                return _err(h, "invoice not found", 404)
+            text = docs.render_invoice(inv, fmt=fmt)
+        elif kind == "receipt":
+            rcp = get_engine().receipt(number)
+            if rcp is None:
+                return _err(h, "receipt not found", 404)
+            text = docs.render_receipt(rcp, fmt=fmt)
+        else:
+            return _err(h, "document kind must be invoice|receipt", 400)
+        if fmt == "html":
+            return _send_json(h, {"html": text}, 200,
+                              extra_headers={"Content-Type":
+                                             "text/html; charset=utf-8"})
+        return _send_json(h, {"text": text})
 
     # -- broker layer ---------------------------------------------------
     def _brokers_list(self, conn, h):

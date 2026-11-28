@@ -26,15 +26,44 @@ executed an order. Adding a venue means adding one module and one registry entry
 | Adapter | Dependency | Covers | Configured by |
 | --- | --- | --- | --- |
 | Alpaca | `fetch` REST | US equities, crypto | `ALPACA_API_KEY`, `ALPACA_API_SECRET` |
-| MT5 bridge | stdlib HTTP + MQL5 EA | FX, metals, energy, commodities, indices | `MT5_BRIDGE_URL`, `MT5_BRIDGE_TOKEN` |
+| **NautilusTrader worker** | open-source execution engine, edge-node worker over HTTPS | FX, crypto, equities, futures; streaming | `NAUTILUS_BRIDGE_URL`, `NAUTILUS_BRIDGE_TOKEN` |
+| MT5 bridge (**deprecated**) | stdlib HTTP + MQL5 EA | FX, metals, energy, commodities, indices (legacy only) | `MT5_BRIDGE_URL`, `MT5_BRIDGE_TOKEN` |
 | Paper | Postgres only | validation/fills/positions | local `TRADING_MODE=paper` |
 
-Admin → **Venue adapters** shows the registry and which adapter would receive a
+Live routing order: **Alpaca → NautilusTrader → MT5 (deprecated)**. Admin →
+**Venue adapters** shows the registry and which adapter would receive a
 given symbol. `/api/venues?symbol=AAPL` returns the route.
 
-## MT5 setup (the missing piece)
+## NautilusTrader worker (the supported live path)
 
-MT5 needs a Windows host; it cannot run inside Netlify.
+The worker runs headless on the edge node (`services/nautilus/server.py`,
+Pi 5 / ARM64), owns the NautilusTrader runtime, and enforces paper/live
+separation itself (`NAUTILUS_TRADING_MODE=paper` by default; live requires
+`LIVE_TRADING_ENABLED=1`, a configured venue, and the bridge token).
+
+```bash
+python3 -m venv .venv-nautilus && . .venv-nautilus/bin/pip install -r services/nautilus/requirements.txt
+NAUTILUS_TRADING_MODE=paper NAUTILUS_BRIDGE_TOKEN=<TOKEN> \
+  .venv-nautilus/bin/python services/nautilus/server.py --port 8041
+```
+
+```bash
+netlify env:set NAUTILUS_BRIDGE_URL 'https://edge.mafutani.org:8041' --context production --force
+netlify env:set NAUTILUS_BRIDGE_TOKEN '<TOKEN>' --context production --force
+```
+
+Acceptance is not a fill: the worker reports `accepted` for orders it has
+received but not confirmed filled; the adapter surfaces `status: "open"` with
+`raw.filled = false` until a fill is reported. A 504 means the order may or
+may not have executed — reconcile by order id before retrying. The Python
+side (`brokers/nautilus.py`) enforces the same gates in-process.
+
+## MT5 setup (deprecated, legacy operators only)
+
+MT5 needs a Windows host; it cannot run inside Netlify. **New deployments
+use the NautilusTrader worker above.** The bridge remains reachable only
+when `MT5_BRIDGE_URL` is still configured (Netlify) or
+`MAFUTANI_ALLOW_DEPRECATED_MT5=1` is set (Python).
 
 1. Install MetaTrader 5 and log in to the broker account.
 2. On that host:
@@ -51,11 +80,6 @@ MT5 needs a Windows host; it cannot run inside Netlify.
    netlify env:set MT5_BRIDGE_URL 'https://bridge.example.com' --context production --force
    netlify env:set MT5_BRIDGE_TOKEN '<TOKEN>' --context production --force
    netlify deploy --prod --no-build
-   ```
-6. Verify:
-   ```bash
-   curl -s https://mafutani.org/api/venues?symbol=EURUSD -H "X-Session: $TOKEN"
-   curl -s -X POST https://mafutani.org/api/admin/live/test -H "X-Session: $TOKEN"
    ```
 
 `retcode 10009` is acceptance, not a fill. The adapter reports `open` until the
