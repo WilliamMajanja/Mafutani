@@ -1997,6 +1997,15 @@ class Router:
             return self._referrals_admin_list(conn, h)
         if path.startswith("/api/admin/referrals/") and method == "POST":
             return self._referrals_admin_settle(conn, h, path)
+        # MFT faucet (operator-funded; off unless configured)
+        if path == "/api/faucet" and method == "GET":
+            return self._faucet_status(conn, h, qs)
+        if path == "/api/faucet/claim" and method == "POST":
+            return self._faucet_claim(conn, h)
+        if path == "/api/admin/faucet/wallet" and method == "POST":
+            return self._faucet_wallet_create(conn, h)
+        if path == "/api/admin/faucet/claims" and method == "GET":
+            return self._faucet_claims_list(conn, h)
         # securities & accounting (Kenyan capital-markets workflow layer)
         if path == "/api/securities/overview" and method == "GET":
             return self._securities_overview(h)
@@ -3777,14 +3786,18 @@ class Router:
             return _err(h, "cluster unavailable: {}".format(e), 500)
 
     def _cluster_enroll(self, conn, h):
-        """Enroll this device (auth + CSRF, or cluster token for workers)."""
+        """Enroll this device (auth + CSRF, or cluster token for workers).
+        Authenticated enrolls link the device to the account so its
+        capture credit appears in the user's earnings view."""
         worker_ok = self._cluster_token_ok(h)
+        user_id = None
         if not worker_ok:
             user, sess = self._require_user(conn, h)
             if user is None:
                 return True
             if not self._require_csrf(conn, h, sess):
                 return True
+            user_id = _row_to_dict(user).get("id")
         data, err = _read_json(h)
         if err:
             return _err(h, err)
@@ -3803,7 +3816,7 @@ class Router:
                 data.get("name") or "device",
                 device_class=data.get("device_class"),
                 cluster_id=data.get("cluster_id") or "",
-                attestation=att)
+                attestation=att, user_id=user_id)
             return _send_json(h, {"ok": True, "member_id": member_id,
                                   "member": row})
         except Exception as e:
@@ -4053,14 +4066,110 @@ class Router:
             return _err(h, err)
         data = data or {}
         try:
-            from core.referrals import settle
-            row = settle(conn, cid, outcome=data.get("outcome", "paid"),
+            from core.referrals import settle, settle_with_mft
+            outcome = data.get("outcome", "paid")
+            if outcome == "pay_mft":
+                # Actually PAY the commission in MFT: treasury wallet ->
+                # referee's chain wallet, mined in a small block, then
+                # marked paid with the txid.
+                ok, payload = settle_with_mft(conn, cid,
+                                              treasury_wallet=data.get(
+                                                  "treasury_wallet"))
+                if not ok:
+                    return _send_json(h, payload, 409)
+                return _send_json(h, {"ok": True, "commission": payload})
+            row = settle(conn, cid, outcome=outcome,
                          note=data.get("note", ""))
             if row is None:
                 return _err(h, "unknown commission", 404)
             return _send_json(h, {"ok": True, "commission": row})
         except Exception as e:
             return _err(h, "settle failed: {}".format(e), 400)
+
+    # -- MFT faucet ------------------------------------------------------
+    def _faucet_status(self, conn, h, qs):
+        try:
+            from core.faucet import status as _faucet_status
+            address = (qs.get("address") or [None])[0]
+            return _send_json(h, _faucet_status(
+                conn, address=address, ip=_client_ip(h)))
+        except Exception as e:
+            return _err(h, "faucet status failed: {}".format(e), 500)
+
+    def _faucet_claim(self, conn, h):
+        """Claim an MFT drop. Authenticated + CSRF (signup is free and
+        the referral flow wants accounts anyway); per-address cooldown,
+        per-IP daily cap and a global daily cap are enforced in
+        core/faucet.py. The drop is mined through the ordinary chain
+        path -- the faucet never mints."""
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        body, err = _read_json(h)
+        if err:
+            return _err(h, err, 400)
+        address = str((body or {}).get("address") or "").strip()
+        if not address:
+            return _err(h, "address required (mft1...)", 400)
+        try:
+            from core.faucet import claim as _faucet_claim
+            ok, payload = _faucet_claim(conn, address, ip=_client_ip(h))
+            if not ok:
+                return _send_json(h, payload, 429 if "cooldown" in
+                                  str(payload.get("error", "")).lower()
+                                  or "cap" in str(payload.get(
+                                      "error", "")).lower() else 400)
+            ud = _row_to_dict(user)
+            _audit(conn, ud.get("id"), "faucet.claim",
+                   ud.get("tier", ""), "chain",
+                   {"address": address[:16], "txid": payload.get("txid")})
+            return _send_json(h, {"ok": True, **payload})
+        except Exception as e:
+            return _err(h, "faucet claim failed: {}".format(e), 500)
+
+    def _faucet_wallet_create(self, conn, h):
+        """Admin: create the dedicated faucet wallet (data/wallets/
+        faucet.json). The faucet stays OFF until MAFUTANI_FAUCET_ENABLED=1
+        is set -- creating the wallet alone changes nothing."""
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        try:
+            from core.faucet import faucet_wallet_path
+            fpath = faucet_wallet_path()
+            if os.path.isfile(fpath):
+                return _err(h, "faucet wallet already exists", 409)
+            parent = os.path.dirname(os.path.abspath(fpath))
+            if parent and not os.path.exists(parent):
+                os.makedirs(parent, exist_ok=True)
+            from chain.wallet import Wallet
+            w = Wallet.create(fpath)
+            _audit(conn, _row_to_dict(user).get("id"), "faucet.wallet",
+                   "Admin", "chain",
+                   {"address": (w.address or "")[:16]})
+            return _send_json(h, {"ok": True, "address": w.address,
+                                  "note": ("Set MAFUTANI_FAUCET_ENABLED=1 "
+                                           "and restart to enable drops.")})
+        except Exception as e:
+            return _err(h, "faucet wallet create failed: {}".format(e), 500)
+
+    def _faucet_claims_list(self, conn, h):
+        user, _sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        try:
+            from core.faucet import claims as _faucet_claims
+            return _send_json(h, {"claims": _faucet_claims(conn)})
+        except Exception as e:
+            return _err(h, "faucet claims failed: {}".format(e), 500)
 
     # -- securities & accounting -----------------------------------------
     @staticmethod
@@ -6333,9 +6442,11 @@ class Router:
         user, _s = self._require_user(conn, h)
         if user is None:
             return True
+        ud = _row_to_dict(user)
         try:
             from minting.mpesa_offramp import config, ensure_schema
             from minting.daraja import DarajaClient
+            from minting.earnings import earnings as _earnings
             ensure_schema(conn)
             cfg = config()
             daraja = DarajaClient().status()
@@ -6343,7 +6454,16 @@ class Router:
             cfg["daraja_b2c_ready"] = bool(daraja.get("b2c_ready"))
             cfg["reference_only"] = True
             cfg["settlement_disclaimer"] = "Daraja request acceptance is not settlement. Reconciliation/callbacks, operator compliance (KYC/AML/sanctions/tax), and valid credentials/limits are required."
-            return _send_json(h, {"ok": True, "offramp": cfg, "disclaimer": cfg["disclaimer"]})
+            # Everything this user can off-ramp, in one view: MFT
+            # wallet balance, referral commissions, mining capture
+            # credit and (view-only) paper P&L.
+            try:
+                earn = _earnings(ud["id"], conn)
+            except Exception:
+                earn = None
+            return _send_json(h, {"ok": True, "offramp": cfg,
+                                  "earnings": earn,
+                                  "disclaimer": cfg["disclaimer"]})
         except Exception as e:
             return _err(h, "off-ramp info unavailable: %s" % e, 503)
 

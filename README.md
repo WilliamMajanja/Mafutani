@@ -215,9 +215,21 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](./CODE_OF_COND
 - [Mafutani Chain / CommCoin](./docs/MAFUTANI_CHAIN.md)
 - [Edge runbook: Pi 5 + Hailo-10H, Pi Zero cluster, Netlify/Neon](./docs/EDGE_PI5_PIZERO_RUNBOOK.md)
 - [Edge overhaul plan & cloud-compatibility audit](./docs/EDGE_TICK_STREAM_PLAN.md)
+- [AI-agent & human mining contract](./docs/AI_AGENT_MINING.md)
+- [CommCoin, the Pi gold rush & crypto tourism in Kenya](./docs/COMMCOIN_KENYA.md)
+- [Security fingerprint: CVEs, CVA classes & CPIP mapping](./docs/SECURITY_CVE_FINGERPRINT.md)
+- [Acknowledgements](./docs/ACKNOWLEDGEMENTS.md)
 - [RFCs](./rfcs/) / [docs/rfcs](./docs/rfcs/)
 - [RFFs](./rffs/) / [docs/rffs](./docs/rffs/)
 - [Changelog](./CHANGELOG.md)
+
+## Acknowledgements
+
+Mafutani formally thanks the **Raspberry Pi Foundation** — for the
+hardware that makes SBC-first mining possible — and **AvNet**, for
+research and development assistance. See
+[docs/ACKNOWLEDGEMENTS.md](./docs/ACKNOWLEDGEMENTS.md) for the full
+list, including the open-source stack this project stands on.
 
 ## License
 

@@ -159,3 +159,58 @@ def settle(conn, commission_id, outcome="paid", note=""):
          str(note), int(commission_id)))
     conn.commit()
     return {"id": int(commission_id), "status": status}
+
+
+def settle_with_mft(conn, commission_id, treasury_wallet=None):
+    """Admin action that actually PAYS the commission in MFT: the
+    operator's treasury wallet transfers the commission to the
+    referee's chain wallet through the ordinary chain path (signed,
+    mined in a small block), then the ledger entry is marked paid with
+    the txid. Returns (ok, payload). Fails safe: a failed transfer
+    leaves the entry pending with the reason recorded."""
+    row = conn.execute(
+        "SELECT * FROM referral_commissions WHERE id = ?",
+        (int(commission_id),)).fetchone()
+    if row is None:
+        return False, {"error": "unknown commission"}
+    d = {k: row[k] for k in row.keys()}
+    if d["status"] == "paid":
+        return False, {"error": "already paid"}
+    referee_wallet = os.path.join(
+        "data", "wallets", "user_{}.json".format(int(d["referee_user_id"])))
+    if not os.path.isfile(referee_wallet):
+        return False, {"error": "referee has no chain wallet yet"}
+    treasury = treasury_wallet or os.environ.get(
+        "MAFUTANI_TREASURY_WALLET",
+        os.path.join("data", "wallets", "treasury.json"))
+    if not os.path.isfile(treasury):
+        return False, {"error": "treasury wallet not configured"}
+    try:
+        from chain.wallet import Wallet
+        from chain.miner import Miner
+        from chain.ledger import Chain
+        to = Wallet(referee_wallet).load().address
+        tw = Wallet(treasury).load()
+        c = Chain()
+        tx = tw.build_transfer(c, to, float(d["commission_mft"]))
+        miner = Miner(c, address=tw.address)
+        res = miner.mine_and_submit(extra_txs=[tx], rounds=300000)
+        if not res.get("ok"):
+            conn.execute(
+                "UPDATE referral_commissions SET note = ? WHERE id = ?",
+                ("pay failed: {}".format(res.get("reason", ""))[:300],
+                 int(commission_id)))
+            conn.commit()
+            return False, {"error": "MFT transfer failed: {}".format(
+                res.get("reason", ""))}
+        txid = str(tx.get("txid") or "")
+        conn.execute(
+            "UPDATE referral_commissions SET status = 'paid', paid_ts = ?,"
+            " note = ? WHERE id = ?",
+            (int(time.time()), "paid via chain tx {}".format(txid),
+             int(commission_id)))
+        conn.commit()
+        return True, {"txid": txid, "to": to[:16],
+                      "amount_mft": d["commission_mft"]}
+    except Exception as e:
+        return False, {"error": str(e)}

@@ -61,6 +61,7 @@ HELP_TEXT = (
     "  trial                     trial balance\n"
     "  ledger ACCT               running ledger for one account\n"
     "  referral                  your invite code + MFT commissions\n"
+    "  faucet status|claim ADDR  MFT faucet (operator-funded, rate-limited)\n"
 )
 
 
@@ -1087,6 +1088,51 @@ def _cmd_referral(conn, user):
         return True, "\n".join(lines), info
     except Exception as e:
         return False, "referral failed: {}".format(e), None
+
+
+def _cmd_faucet(conn, user, args):
+    """`faucet status` / `faucet claim ADDR` -- the MFT faucet."""
+    try:
+        from core.faucet import status as _faucet_status, claim as _fc
+        if not args or args[0].strip().lower() == "status":
+            st = _faucet_status(conn, ip="terminal")
+            if not st.get("enabled"):
+                return True, "faucet: not enabled", st
+            return True, ("faucet: {} MFT per claim, cooldown {}s, "
+                          "{} claims today").format(
+                st["amount_mft"], st["cooldown_s"],
+                st["global_claims_today"]), st
+        if args[0].strip().lower() == "claim" and len(args) > 1:
+            addr = args[1].strip()
+            if not addr:
+                return False, "usage: faucet claim ADDR", None
+            # Terminal claims need a wallet: reuse the user's wallet
+            # address when none given? No -- the faucet pays OUT; the
+            # user claims FOR their address, so require the address
+            # explicitly or fall back to the user's own wallet.
+            if addr == "me":
+                ud = dict(user or {})
+                try:
+                    from chain.wallet import Wallet
+                    import os as _os
+                    path = _os.path.join("data", "wallets",
+                                         "user_{}.json".format(
+                                             ud.get("id")))
+                    if not _os.path.isfile(path):
+                        return False, ("no wallet for this account; "
+                                       "create one in #/chain first"), None
+                    addr = Wallet(path).load().address
+                except Exception as e:
+                    return False, "wallet lookup failed: {}".format(e), None
+            ok, payload = _fc(conn, addr, ip="terminal")
+            if not ok:
+                return False, "faucet: {}".format(payload.get("error")), None
+            return True, ("faucet: {} MFT -> {} (tx {})".format(
+                payload["amount_mft"], payload["address"][:16],
+                payload["txid"][:16])), payload
+        return False, "usage: faucet status | faucet claim ADDR|me", None
+    except Exception as e:
+        return False, "faucet failed: {}".format(e), None
 
 
 def execute(conn, user, text):

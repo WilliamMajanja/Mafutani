@@ -266,6 +266,12 @@ class ClusterRegistry:
             "CREATE TABLE IF NOT EXISTS member_tokens ("
             " member_id TEXT PRIMARY KEY,"
             " token_hash TEXT NOT NULL, created_ts INTEGER NOT NULL)")
+        # Device -> account linking (authenticated enroll): lets a
+        # user's earnings view include their devices' capture credit.
+        self._conn.execute(
+            "CREATE TABLE IF NOT EXISTS member_users ("
+            " member_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL,"
+            " linked_ts INTEGER NOT NULL)")
         self._conn.commit()
         self._job = None
         self._miner = None
@@ -282,8 +288,12 @@ class ClusterRegistry:
                 pass
 
     # -- members -------------------------------------------------------------
-    def enroll(self, name, device_class=None, cluster_id="", attestation=None):
-        """Register (or re-touch) a member. Returns (member_id, row)."""
+    def enroll(self, name, device_class=None, cluster_id="", attestation=None,
+               user_id=None):
+        """Register (or re-touch) a member. Returns (member_id, row).
+        When `user_id` is given (authenticated enroll), the member is
+        linked to that account so its capture credit shows in the
+        user's earnings view."""
         import uuid as _uuid
         att = attestation or {}
         cls = device_class or _att.classify(att)
@@ -311,8 +321,23 @@ class ClusterRegistry:
                 " last_seen = excluded.last_seen",
                 (member_id, name, cls, cluster_id, now, now,
                  json.dumps(att)))
+            if user_id:
+                self._conn.execute(
+                    "INSERT INTO member_users (member_id, user_id,"
+                    " linked_ts) VALUES (?,?,?)"
+                    " ON CONFLICT(member_id) DO UPDATE SET"
+                    " user_id = excluded.user_id,"
+                    " linked_ts = excluded.linked_ts",
+                    (member_id, int(user_id), now))
             self._conn.commit()
             return member_id, self.member(member_id)
+
+    def member_ids_for_user(self, user_id):
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT member_id FROM member_users WHERE user_id = ?",
+                (int(user_id),)).fetchall()
+        return {str(r["member_id"]) for r in rows}
 
     def member(self, member_id):
         with self._lock:
