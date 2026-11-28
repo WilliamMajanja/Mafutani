@@ -94,9 +94,50 @@ sudo systemctl enable --now hailo-sidecar
 #   NPU: HAILO-10H ONLINE  |  WORKER OFFLINE  |  CPU FALLBACK
 ```
 
-## 3. Pi Zero cluster nodes (micro-block mining)
+## 2a. The ultimate rig: KDE gaming + mining on the Pi 5 (verified build)
 
-Requirements: Raspberry Pi Zero (2W or any), 512MB class, Raspberry Pi
+The edge Pi doubles as a desktop gaming/mining rig. Proven package set
+on Debian Trixie + rpi kernel (all from repos, no third-party sources):
+
+```bash
+# Hailo-10H AI HAT (NPU — 40 TOPS AI compute, top mining tier):
+sudo apt update && sudo apt install -y hailo-h10-all
+sudo sh -c 'echo "dtparam=pciex1_gen=3" >> /boot/firmware/config.txt'  # Gen 3
+sudo reboot        # loads hailo_pci; verify: ls /dev/hailo0 && hailortcli fw-control identify
+
+# KDE Plasma desktop + Terminator:
+sudo apt install -y kde-plasma-desktop sddm terminator
+
+# Gaming: the Pi 5's VideoCore VII renders via Mesa/v3dv (Vulkan);
+# the Hailo-10H is NOT a rendering GPU — it accelerates AI workloads.
+sudo apt install -y mesa-vulkan-drivers vulkan-tools libgl1-mesa-dri mesa-utils libegl1 libgles2
+
+# Windows games: Wine 10 (arm64 native + ARM64EC) + Box64 (x86_64 emulation):
+sudo apt install -y wine wine64 winetricks box64
+
+# Immersive mining rig (katakana Matrix rain + live telemetry):
+sudo apt install -y tmux
+sudo curl -fsSL https://raw.githubusercontent.com/will8211/unimatrix/master/unimatrix \
+     -o /usr/local/bin/unimatrix && sudo chmod +x /usr/local/bin/unimatrix
+bash scripts/mine_term.sh          # tmux: unimatrix -l k  |  mine_panel.py
+```
+
+Clustering transport: the stack is transport-agnostic — services bind
+`0.0.0.0`, workers take any `MAFUTANI_CLUSTER_URL`. Wi-Fi works for
+share mining (tiny messages); Ethernet is recommended for the tick
+gateway fan-out and for the edge's own feed ingest (lower jitter).
+**Tailscale** gives every cluster node its own encrypted path and the
+seamless onboarding flow of §3:
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up     # open the printed URL to authorize; hostname appears on the tailnet
+```
+
+The Pi+hat combo earns the highest capture-credit tier (sbc × hat ×
+cluster); see `/api/node/cluster/rewards` and `docs/AI_AGENT_MINING.md`.
+
+## 3. Pi Zero cluster nodes (micro-block mining)Requirements: Raspberry Pi Zero (2W or any), 512MB class, Raspberry Pi
 OS Lite, on a network, clock set. **The Pi owner's own Tailscale is the
 preferred transport** — no shared WiFi, no shared tailnet, no shared
 cluster secret.
