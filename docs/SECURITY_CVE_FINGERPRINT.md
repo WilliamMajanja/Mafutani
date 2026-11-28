@@ -11,7 +11,7 @@
 
 | Component | Version | Status | Notes |
 |---|---|---|---|
-| CPython (edge + dev) | 3.13.5 | **UPGRADE** | Security releases current at 3.13.18 (Oct/Nov 2026). Affects < 3.13.18 include CVE-2026-115557; the Oct 2026 batch also hardens `ssl` chain rejection (`gh-160040`) and urllib auth-manager scheme handling (CVE-2026-15806 class). Mafutani does **not** use urllib auth managers (credentials go through explicit headers), and `ticks/wsproto.py` pins TLS ≥ 1.2 — but the runtime itself should track security releases on both hosts. |
+| CPython (edge + dev) | 3.13.5-2+deb13u5 | **current** | Debian Trixie backports security fixes into the `deb13uN` suffix; `u5` is the current security revision on both hosts. Upstream "3.13.18" releases are for other distributions; the equivalent remediation on Debian is the periodic `apt full-upgrade`. The Oct 2026 upstream batch (ssl chain rejection, urllib auth-manager scheme handling) is backported through this channel; Mafutani additionally does not use urllib auth managers and pins TLS ≥ 1.2 itself. |
 | Node.js (dev box) | 22.23.4 | upgrade-when-convenient | Netlify Functions run on Netlify's runtime Node; local dev should follow Node 22 security patches. |
 | `@neondatabase/serverless` | 0.10.4 | clean | `npm audit` 0 findings. |
 | `@aws-sdk/client-s3` | 3.1176.0 | clean | `npm audit` 0; Snyk DB shows no direct advisories for the package. |

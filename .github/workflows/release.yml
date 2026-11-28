@@ -5,6 +5,8 @@ on:
     tags:
       - 'v*'
 
+# Creating a release writes to the repository contents; nothing else
+# is touched, so the token stays scoped to exactly that.
 permissions:
   contents: write
 

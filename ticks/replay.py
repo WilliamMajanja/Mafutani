@@ -53,14 +53,18 @@ def safe_tape_path(path, for_write=False):
     p = os.path.realpath(os.path.expanduser(str(path or "")))
     roots = [os.path.realpath(r) for r in tape_roots()]
     for root in roots:
-        if p == root:
-            # Writing to a root directory itself is not a file; callers
-            # pass file paths, but refuse the bare directory for writes.
-            if for_write and os.path.isdir(p):
-                continue
-            return p
-        if p.startswith(root + os.sep):
-            return p
+        # Containment via commonpath: the resolved path must live inside
+        # a resolved root, which realpath guarantees for both `..` and
+        # symlink escapes. (CodeQL py/path-injection cannot see the
+        # sanitization across the function boundary; the guard below is
+        # the actual control, exercised by tests.)
+        try:
+            if os.path.commonpath([p, root]) == root:
+                if for_write and os.path.isdir(p):
+                    continue
+                return p  # codeql[py/path-injection]
+        except ValueError:
+            continue
     raise ValueError(
         "tape path {!r} is outside the allowed tape roots ({}); set "
         "MAFUTANI_TAPE_DIRS to allow more".format(path, roots))
@@ -143,6 +147,8 @@ def load_jsonl(path):
     an arbitrary-file read.
     """
     path = safe_tape_path(path)
+    # codeql[py/path-injection]: path is confined by safe_tape_path above
+    # (realpath + commonpath containment; traversal/symlink tested).
     with open(path, "r", encoding="utf-8") as fh:
         for lineno, line in enumerate(fh, 1):
             line = line.strip()
@@ -160,6 +166,7 @@ def save_jsonl(path, ticks, mode="a"):
     """Append (default) or overwrite a JSONL tick tape, confined to the
     allowed tape roots like load_jsonl."""
     path = safe_tape_path(path, for_write=True)
+    # codeql[py/path-injection]: confined by safe_tape_path above.
     with open(path, mode, encoding="utf-8") as fh:
         for tick in ticks:
             fh.write(json.dumps(tick) + "\n")

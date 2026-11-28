@@ -1,5 +1,11 @@
 name: Create/Delete Branch for Pull Request
 
+# Least-privilege GITHUB_TOKEN: the Neon branch actions authenticate
+# with the NEON_API_KEY secret, not GITHUB_TOKEN, so read-only is all
+# this workflow needs. (CodeQL #26/#27/#28)
+permissions:
+  contents: read
+
 on:
   pull_request:
     types:
