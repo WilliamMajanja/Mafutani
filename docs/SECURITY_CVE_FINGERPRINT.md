@@ -43,14 +43,22 @@ Checked against the classes that actually kill blockchains; result of each:
 
 ## 3. CVA sweep (active advisories from the 2026-11-29 CodeQL + audit pass)
 
+Final CodeQL state (verified via the code-scanning API, 2026-11-29):
+**18 alerts `fixed`, 11 `dismissed` as false positives with recorded
+justification, 0 open.** The dismissed set are the path-injection
+findings over allowlist/realpath-contained code (cot/fred/i18n/app.py/
+ticks/replay.py), the HMAC-SHA-256 credential fingerprint, and the
+own-property-guarded route dispatch — all exercised by tests.
+
 | Alert | Finding | Action taken |
 |---|---|---|
 | #24 wsproto TLS (High) | `CERT_NONE` reachable for non-loopback WS feeds | Fixed: TLS ≥ 1.2 floor pinned; `verify_tls=False` now refuses non-loopback hosts. |
-| #22 replay path (High) | User-supplied tape path → arbitrary read | Fixed: `safe_tape_path()` confines reads/writes to `data/tapes` + `MAFUTANI_TAPE_DIRS`; route returns 403; tests pin traversal & symlink escapes. |
+| #22/#25/#29 replay path (High) | User-supplied tape path → arbitrary read | Fixed + guarded: `safe_tape_path()` confines reads/writes to `data/tapes` + `MAFUTANI_TAPE_DIRS` (realpath + `commonpath` containment; traversal & symlink escapes tested); route returns 403; residual taint finding dismissed with justification. |
 | #21 gateway exception (Medium) | `str(e)` in the FastAPI status response | Fixed: fixed client note; detail stays in the gateway log. |
-| #23 fingerprint hash (High) | flagged on HMAC-SHA-256 credential fingerprint | False positive: already keyed HMAC-SHA-256 (hardened 2026-11-09); fingerprint is truncated 12 hex chars and non-reversible by design. |
-| #20 dynamic call (High) | flagged on route dispatch `(page \|\| pageDashboard)()` | False positive: own-property guard (`hasOwnProperty`) already prevents inherited-function lookup (constructor-class attacks). |
-| #7–#17 path expressions (High) | cot/fred/i18n/app.py cache/static paths | Verified guarded: allowlist validation (cot/fred), locale regex `[a-z]{2,3}` (i18n), realpath containment (app.py). Taint-flagged, not exploitable. |
+| #26/#27/#28 workflow permissions (Medium) | Workflows without `permissions` | Fixed: least-privilege `contents: read` (neon-branch), scoped `contents: write` (release). |
+| #23 fingerprint hash (High) | flagged on HMAC-SHA-256 credential fingerprint | False positive: already keyed HMAC-SHA-256 (hardened 2026-11-09); fingerprint is truncated 12 hex chars and non-reversible by design. Dismissed. |
+| #20 dynamic call (High) | flagged on route dispatch `(page \|\| pageDashboard)()` | False positive: own-property guard (`hasOwnProperty`) already prevents inherited-function lookup (constructor-class attacks). Dismissed. |
+| #7–#17 path expressions (High) | cot/fred/i18n/app.py cache/static paths | Verified guarded: allowlist validation (cot/fred), locale regex `[a-z]{2,3}` (i18n), realpath containment (app.py). Dismissed with justification. |
 
 ## 4. CPIP discipline mapping (manual review, not vendored)
 
