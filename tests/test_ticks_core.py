@@ -539,6 +539,39 @@ class SourcesTests(unittest.TestCase):
         self.assertEqual(ticks[0]["venue"], "kraken")
         self.assertEqual(ticks[0]["sequence"], 7)
 
+    def test_coinbase_parser(self):
+        from ticks.sources import coinbase_parser, coinbase_pairs_for
+        payload = json.dumps({
+            "type": "ticker", "sequence": 12345, "product_id": "BTC-USD",
+            "price": "65001.5", "open_24h": "64000", "volume_24h": "1000",
+            "best_bid": "65001.0", "best_ask": "65002.0",
+            "best_bid_size": "0.5", "best_ask_size": "1.2",
+            "side": "buy", "time": "2026-11-29T00:00:00Z",
+            "last_size": "0.01"}).encode()
+        ticks = coinbase_parser(payload)
+        self.assertEqual(len(ticks), 1)
+        self.assertEqual(ticks[0]["symbol"], "BTCUSD")
+        self.assertEqual(ticks[0]["venue"], "coinbase")
+        self.assertEqual(ticks[0]["sequence"], 12345)
+        self.assertAlmostEqual(ticks[0]["bid"], 65001.0)
+        self.assertAlmostEqual(ticks[0]["last"], 65001.5)
+        # Non-ticker messages yield nothing.
+        self.assertEqual(coinbase_parser(b'{"type":"heartbeat"}'), [])
+
+    def test_coinbase_source_subscribes_to_routed_pairs(self):
+        from ticks.sources import coinbase_pairs_for, coinbase_source
+        pairs = coinbase_pairs_for(["BTCUSD", "ETHUSD", "AAPL"])
+        self.assertEqual(pairs, ["BTC-USD", "ETH-USD"])
+        src = coinbase_source(["BTCUSD", "ETHUSD"])
+        self.assertEqual(src.name, "websocket")
+        self.assertEqual(src.url, "wss://ws-feed.exchange.coinbase.com")
+        sub = src.subscribe_messages[0]
+        self.assertEqual(sub["type"], "subscribe")
+        self.assertEqual(sub["product_ids"], ["BTC-USD", "ETH-USD"])
+        self.assertEqual(sub["channels"], ["ticker"])
+        with self.assertRaises(ValueError):
+            coinbase_source(["AAPL"])  # no coinbase route
+
 
 class EngineTests(unittest.TestCase):
     def test_engine_consumes_sim_and_publishes(self):

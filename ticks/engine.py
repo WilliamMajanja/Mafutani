@@ -133,8 +133,9 @@ class TickEngine:
         if self.started_at is None:
             return "OFFLINE"
         return {"sim": "SIM", "replay": "REPLAY", "websocket": "LIVE",
-                "http_poll": "LIVE"}.get(getattr(self.source, "name", "sim"),
-                                         "LIVE")
+                "kraken": "LIVE", "coinbase": "LIVE",
+                "http_poll": "LIVE"}.get(
+            getattr(self.source, "name", "sim"), "LIVE")
 
     def status(self):
         hub = self.hub.status()
@@ -179,6 +180,11 @@ def build_engine(store_kind=None, source_kind=None, symbols=None, seed=None,
             seed = int(os.environ.get("MAFUTANI_TICKS_SEED", "1"))
         except Exception:
             seed = 1
+    if source_kind == "kraken" and not kw.get("url"):
+        kw["url"] = os.environ.get("MAFUTANI_WS_URL") or None
+    if source_kind == "coinbase" and not kw.get("url"):
+        kw["url"] = os.environ.get(
+            "MAFUTANI_WS_URL", "wss://ws-feed.exchange.coinbase.com")
     source = build_source(source_kind, symbols=symbols, seed=seed, **kw)
     store = None
     checkpoint = None

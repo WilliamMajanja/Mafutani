@@ -229,6 +229,69 @@ def kraken_parser(payload):
     return ticks
 
 
+def coinbase_parser(payload):
+    """Parser for the Coinbase Exchange public `ticker` channel.
+
+    The ticker channel pushes a message on every trade AND on top-of-book
+    changes, so each message is a genuine tick-by-tick update: sequence
+    numbers are preserved for gap detection, and best_bid/best_ask give
+    a two-sided book. Pair names like BTC-USD map back to BTCUSD.
+    """
+    try:
+        msg = json.loads(payload.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return []
+    if not isinstance(msg, dict) or msg.get("type") != "ticker":
+        return []
+    product = str(msg.get("product_id") or "")
+    return [{
+        "symbol": product.replace("-", ""),
+        "venue": "coinbase",
+        "bid": float(msg.get("best_bid") or 0),
+        "ask": float(msg.get("best_ask") or 0),
+        "last": float(msg.get("price") or 0),
+        "volume": float(msg.get("last_size") or 0),
+        "sequence": msg.get("sequence"),
+        "exchange_ts_ns": now_ns(),
+        "ingest_ts_ns": now_ns(),
+    }]
+
+
+def coinbase_pairs_for(symbols):
+    """Mafutani symbols -> Coinbase product ids, reusing the routing in
+    data/cryptomarkets (which owns symbol->venue-pair agreement)."""
+    pairs = []
+    try:
+        from data import cryptomarkets as _cm
+    except ImportError:  # pragma: no cover - alternate sys.path
+        import cryptomarkets as _cm
+    for sym in (symbols or []):
+        try:
+            route = _cm.route_for(sym)
+        except Exception:
+            route = None
+        if route and str(route[0]).lower() == "coinbase":
+            pairs.append(route[1])
+    return pairs
+
+
+def coinbase_source(symbols, url="wss://ws-feed.exchange.coinbase.com"):
+    """Live tick-by-tick Coinbase Exchange feed for the routed symbols.
+    Zero API keys: the public ticker channel requires none."""
+    pairs = coinbase_pairs_for(symbols)
+    if not pairs:
+        raise ValueError("no symbols routed to coinbase in {}".format(
+            symbols))
+    return WebSocketSource(
+        url,
+        coinbase_parser,
+        subscribe_messages=[{
+            "type": "subscribe",
+            "product_ids": list(pairs),
+            "channels": ["ticker"],
+        }])
+
+
 def kraken_source(pairs, url="wss://ws.kraken.com"):
     """A ready-to-run WebSocketSource for Kraken's public ticker feed."""
     return WebSocketSource(
@@ -239,6 +302,36 @@ def kraken_source(pairs, url="wss://ws.kraken.com"):
             "pair": list(pairs),
             "subscription": {"name": "ticker"},
         }])
+
+
+def kraken_pairs_for(symbols):
+    """Map Mafutani symbols to Kraken pair names, reusing the venue
+    routing already in data/cryptomarkets (which owns symbol->venue-pair
+    mapping). Symbols without a Kraken route are skipped, never guessed:
+    a guessed pair name silently subscribes to nothing."""
+    pairs = []
+    try:
+        from data import cryptomarkets as _cm
+    except ImportError:  # pragma: no cover - alternate sys.path
+        import cryptomarkets as _cm
+    for sym in (symbols or []):
+        try:
+            route = _cm.route_for(sym)
+        except Exception:
+            route = None
+        if route and str(route[0]).lower() == "kraken":
+            pairs.append(route[1])
+    return pairs
+
+
+def build_kraken_source(symbols, url=None):
+    """Live tick-by-tick Kraken public feed for the routed symbol set.
+    Zero API keys: ticker updates stream for every pair we subscribe to."""
+    pairs = kraken_pairs_for(symbols)
+    if not pairs:
+        raise ValueError("no symbols routed to kraken in {}".format(
+            symbols))
+    return kraken_source(pairs, url=url or "wss://ws.kraken.com")
 
 
 class HttpPollSource:
@@ -317,7 +410,7 @@ def url_fetch_source(symbols, url_template, interval_s=1.0, venue="poll"):
 
 
 def build_source(kind, **kw):
-    """Factory: sim | replay | websocket | http_poll."""
+    """Factory: sim | replay | websocket | http_poll | kraken."""
     kind = str(kind or "sim").strip().lower()
     if kind == "sim":
         return SimSource(kw.get("seed", 1), kw.get("symbols", []),
@@ -331,6 +424,12 @@ def build_source(kind, **kw):
             kw["url"], kw["parser"],
             subscribe_messages=kw.get("subscribe_messages", ()),
             headers=kw.get("headers"), verify_tls=kw.get("verify_tls", True))
+    if kind == "kraken":
+        return build_kraken_source(kw.get("symbols", []),
+                                   url=kw.get("url"))
+    if kind == "coinbase":
+        return coinbase_source(kw.get("symbols", []),
+                               url=kw.get("url", "wss://ws-feed.exchange.coinbase.com"))
     if kind == "http_poll":
         return HttpPollSource(kw.get("symbols", []), kw["fetch"],
                               interval_s=kw.get("interval_s", 1.0),
