@@ -117,7 +117,7 @@ sudo apt install -y wine wine64 winetricks box64
 
 # Immersive mining rig (katakana Matrix rain + live telemetry):
 sudo apt install -y tmux
-sudo curl -fsSL https://raw.githubusercontent.com/will8211/unimatrix/master/unimatrix \
+sudo curl -fsSL https://raw.githubusercontent.com/will8211/unimatrix/master/unimatrix.py \
      -o /usr/local/bin/unimatrix && sudo chmod +x /usr/local/bin/unimatrix
 bash scripts/mine_term.sh          # tmux: unimatrix -l k  |  mine_panel.py
 ```

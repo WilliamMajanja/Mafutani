@@ -5,7 +5,7 @@
 # will8211) installed on PATH. On the edge Pi:
 #
 #   sudo apt install -y tmux
-#   sudo curl -fsSL https://raw.githubusercontent.com/will8211/unimatrix/master/unimatrix \
+#   sudo curl -fsSL https://raw.githubusercontent.com/will8211/unimatrix/master/unimatrix.py \
 #        -o /usr/local/bin/unimatrix && sudo chmod +x /usr/local/bin/unimatrix
 #   bash scripts/mine_term.sh
 #

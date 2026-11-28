@@ -4186,12 +4186,15 @@
     document.getElementById("signup-btn").onclick = function () {
       var email = document.getElementById("login-email").value;
       var password = document.getElementById("login-password").value;
+      // Referral: every tier can invite; the inviter earns an
+      // operator-configured MFT commission. Optional at signup.
+      var referral = (document.getElementById("login-referral") || {}).value || "";
       var err = document.getElementById("login-error");
       err.textContent = "";
       err.classList.remove("visible");
       var btn = document.getElementById("signup-btn");
       if (btn) { btn.disabled = true; btn.classList.add("btn-loading"); }
-      api("POST", "/api/auth/signup", { email: email, password: password })
+      api("POST", "/api/auth/signup", { email: email, password: password, referral: referral })
         .then(function (r) {
           if (r.csrf_token || r.csrf) csrfToken = r.csrf_token || r.csrf;
           if (r.session_token) { try { localStorage.setItem("mafutani_session", r.session_token); } catch (e) {} }
