@@ -18,9 +18,52 @@ gap detection; this module only preserves the source sequences verbatim.
 from __future__ import annotations
 
 import json
+import os
 import time
 
 from .schema import now_ns, normalize
+
+#: Repo root (ticks/ is a top-level package).
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+#: Default tape roots: the repo's own tape directory, plus any operator
+#: -configured directories (colon-separated). Everything else is refused.
+DEFAULT_TAPE_DIRS = [os.path.join(_ROOT, "data", "tapes")]
+
+
+def tape_roots():
+    roots = list(DEFAULT_TAPE_DIRS)
+    extra = os.environ.get("MAFUTANI_TAPE_DIRS", "")
+    for part in extra.split(":"):
+        part = part.strip()
+        if part:
+            roots.append(part)
+    return roots
+
+
+def safe_tape_path(path, for_write=False):
+    """Resolve a tape path and require it to stay inside an allowed root.
+
+    The replay API accepts operator/user-supplied paths, so a bare
+    `open(path)` would be an arbitrary-file read. This confines reads
+    (and writes) to the repo's tape directory plus MAFUTANI_TAPE_DIRS
+    overrides, resolved with realpath so neither `..` nor symlinks can
+    escape. Raises ValueError on anything outside the roots.
+    """
+    p = os.path.realpath(os.path.expanduser(str(path or "")))
+    roots = [os.path.realpath(r) for r in tape_roots()]
+    for root in roots:
+        if p == root:
+            # Writing to a root directory itself is not a file; callers
+            # pass file paths, but refuse the bare directory for writes.
+            if for_write and os.path.isdir(p):
+                continue
+            return p
+        if p.startswith(root + os.sep):
+            return p
+    raise ValueError(
+        "tape path {!r} is outside the allowed tape roots ({}); set "
+        "MAFUTANI_TAPE_DIRS to allow more".format(path, roots))
 
 
 class TickReplay:
@@ -95,10 +138,11 @@ class TickReplay:
 def load_jsonl(path):
     """Read a JSONL tick tape. Yields dicts; skips unparsable lines.
 
-    Lines may carry `source`-level extras; normalize() happens at replay
-    time, not here, so a file that is readable stays readable even if a
-    consumer later adds stricter validation.
+    The path is confined by safe_tape_path(): a caller-supplied path can
+    never read outside the allowed tape roots, so the replay API is not
+    an arbitrary-file read.
     """
+    path = safe_tape_path(path)
     with open(path, "r", encoding="utf-8") as fh:
         for lineno, line in enumerate(fh, 1):
             line = line.strip()
@@ -113,7 +157,9 @@ def load_jsonl(path):
 
 
 def save_jsonl(path, ticks, mode="a"):
-    """Append (default) or overwrite a JSONL tick tape."""
+    """Append (default) or overwrite a JSONL tick tape, confined to the
+    allowed tape roots like load_jsonl."""
+    path = safe_tape_path(path, for_write=True)
     with open(path, mode, encoding="utf-8") as fh:
         for tick in ticks:
             fh.write(json.dumps(tick) + "\n")

@@ -7,6 +7,7 @@ servers so no external service is needed; the WebSocket client handshake
 is exercised against an in-process stdlib socket server.
 """
 
+import contextlib
 import json
 import os
 import tempfile
@@ -38,6 +39,21 @@ def _tick(symbol="BTCUSD", venue="sim", bid=99.0, ask=101.0, last=100.0,
             "last": last, "volume": volume, "sequence": sequence,
             "exchange_ts_ns": exchange_ts_ns,
             "ingest_ts_ns": int(time.time_ns())}
+
+
+@contextlib.contextmanager
+def tape_env(d):
+    """Run with MAFUTANI_TAPE_DIRS pointing at a test directory, so
+    tape files in temp dirs are inside the allowed roots."""
+    old = os.environ.get("MAFUTANI_TAPE_DIRS")
+    os.environ["MAFUTANI_TAPE_DIRS"] = d
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop("MAFUTANI_TAPE_DIRS", None)
+        else:
+            os.environ["MAFUTANI_TAPE_DIRS"] = old
 
 
 class SchemaTests(unittest.TestCase):
@@ -143,7 +159,7 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(out[4]["exchange_ts_ns"], 10_000_004_000)
 
     def test_jsonl_roundtrip(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d, tape_env(d):
             path = os.path.join(d, "tape.jsonl")
             save_jsonl(path, [_tick(sequence=1), _tick(sequence=2)],
                        mode="w")
@@ -155,6 +171,24 @@ class ReplayTests(unittest.TestCase):
                 fh.write(json.dumps(_tick(sequence=3)) + "\n")
             loaded = list(load_jsonl(path))
             self.assertEqual(len(loaded), 3)
+
+    def test_safe_tape_path_confines_reads(self):
+        from ticks.replay import safe_tape_path
+        import tempfile as _tf
+        with tempfile.TemporaryDirectory() as d, tape_env(d):
+            # Inside an allowed root: OK (default roots include the
+            # repo's data/tapes and MAFUTANI_TAPE_DIRS).
+            ok = safe_tape_path(os.path.join(d, "ok.jsonl"))
+            self.assertTrue(ok.endswith("ok.jsonl"))
+            # Traversal and absolute escapes are refused.
+            with self.assertRaises(ValueError):
+                safe_tape_path(os.path.join(d, "..", "evil.jsonl"))
+            with self.assertRaises(ValueError):
+                safe_tape_path("/etc/passwd")
+            # Symlinks cannot escape either: they resolve with realpath.
+            os.symlink("/etc/passwd", os.path.join(d, "link"))
+            with self.assertRaises(ValueError):
+                safe_tape_path(os.path.join(d, "link"))
 
     def test_sequence_tracker_classifies_all_kinds(self):
         tr = SequenceTracker()
@@ -467,7 +501,7 @@ class SourcesTests(unittest.TestCase):
         self.assertEqual(batch[0]["venue"], "sim")
 
     def test_replay_source(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d, tape_env(d):
             path = os.path.join(d, "tape.jsonl")
             save_jsonl(path, [_tick(sequence=i) for i in range(1, 6)],
                        mode="w")
@@ -522,7 +556,7 @@ class EngineTests(unittest.TestCase):
         engine.close()
 
     def test_replay_swap(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory() as d, tape_env(d):
             path = os.path.join(d, "tape.jsonl")
             save_jsonl(path, [_tick(sequence=i) for i in range(1, 11)],
                        mode="w")

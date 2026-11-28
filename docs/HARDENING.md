@@ -20,7 +20,7 @@ own stdlib-only / TypeScript code.
 | H-09 | Transport | HTTPS + HSTS + CSP + frame-deny + nosniff | pass | `netlify.toml` headers |
 | H-10 | Transport | Live bridge token only over HTTPS | pass | `lib/mt5.ts` rejects non-loopback HTTP |
 | H-11 | Availability | API rate limit | partial | edge per-isolate, 300/min; not global |
-| H-12 | Input | Request body size limit | partial | add to `readBody` |
+| H-12 | Input | Request body size limit | pass | `readBody` 1 MB cap; `_read_json` 1 MB cap |
 | H-13 | Execution | Live venue configured | fail | no Alpaca/MT5 credentials yet |
 | H-14 | Chain | CommCoin service reachable | fail | `CHAIN_API_URL` not set |
 | H-15 | Assurance | External penetration test | manual | not recorded |
@@ -68,6 +68,13 @@ curl -s https://mafutani.org/api/admin/hardening -H "X-Session: $TOKEN"
 | H-18 | Access | Checkpoint ingestion gated by `MAFUTANI_CHECKPOINT_TOKEN` (constant-time); unconfigured => indistinguishable from missing route | `api/routes.py`, `netlify/functions/api.ts` |
 | H-19 | Availability | Tick stores drop-oldest under load; subscriber backpressure (drop/coalesce) bounds memory; engine never blocks on storage | `ticks/store.py`, `ticks/hub.py` |
 | H-20 | Consensus | Shares verified server-side with the chain's own SHAKE256; block-grade shares submitted through the ordinary Miner path; clamped share difficulty; mining off by default, isolated from live execution | `chain/shares.py`, `node/cluster.py` |
+| H-21 | Transport | WebSocket feed client pins TLS ≥ 1.2 and refuses certificate-skipping to non-loopback hosts | `ticks/wsproto.py` (CodeQL #24) |
+| H-22 | Input | Tick-tape paths confined to `data/tapes` + `MAFUTANI_TAPE_DIRS` (realpath + traversal/symlink refusal); replay route returns 403 outside roots | `ticks/replay.py`, `/api/stream/replay` (CodeQL #22) |
+| H-23 | Info | Gateway exception details never returned to clients (fixed note; detail stays in logs) | `edge/gateway/app.py` (CodeQL #21) |
+
+The 2026-11-29 CVE/CVA fingerprint of the app and chain — including the
+CPIP discipline mapping and the runtime-upgrade action items — lives in
+[docs/SECURITY_CVE_FINGERPRINT.md](SECURITY_CVE_FINGERPRINT.md).
 
 No control in this document is a certification or guarantee. Production
 reliance still requires independent audits, threat modeling, adversarial

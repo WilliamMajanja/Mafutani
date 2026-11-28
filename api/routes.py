@@ -3667,8 +3667,8 @@ class Router:
         if not path:
             return _err(h, "path required")
         if "/" not in path and "\\" not in path:
-            # Relative paths resolve under data/tapes/ so a client cannot
-            # reach arbitrary files by name.
+            # Relative names resolve under data/tapes/; confinement is
+            # enforced again inside the tape loader (safe_tape_path).
             import os as _os
             path = _os.path.join("data", "tapes", path)
         try:
@@ -3682,6 +3682,10 @@ class Router:
                                           "realtime", False)))
             return _send_json(h, {"ok": ok, "message": msg},
                               200 if ok else 409)
+        except ValueError as e:
+            # safe_tape_path refused the location: an explicit 403, not
+            # an internal error.
+            return _err(h, "tape path refused: {}".format(e), 403)
         except Exception as e:
             return _err(h, "replay failed: {}".format(e), 500)
 

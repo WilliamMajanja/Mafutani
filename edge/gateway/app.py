@@ -50,8 +50,12 @@ async def status():
     try:
         gw = _bootstrap()
         return gw.status()
-    except RuntimeError as e:
-        return {"mode": "OFFLINE", "note": str(e)}
+    except RuntimeError:
+        # The detail goes to the gateway's own log (uvicorn); clients get
+        # a fixed note, never a raw exception message.
+        return {"mode": "OFFLINE",
+                "note": "tick engine disabled or misconfigured; "
+                        "see the gateway log"}
 
 
 @app.get("/stream/ticks")

@@ -251,7 +251,18 @@ class WebSocketClient:
         sock = socket.create_connection((host, port), timeout=self.timeout)
         if p.scheme == "wss":
             ctx = ssl.create_default_context()
+            # TLS floor, pinned explicitly (same discipline as
+            # data/proxy.py for venue traffic).
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             if not self.verify_tls:
+                # Certificate verification may be skipped ONLY to a
+                # loopback feed adapter (dev/test). Anything else must
+                # authenticate its peer -- refusing otherwise is the
+                # point of this option existing at all.
+                if host not in ("127.0.0.1", "::1", "localhost"):
+                    raise ValueError(
+                        "verify_tls=False is only allowed to loopback "
+                        "hosts, not '{}'".format(host))
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
             sock = ctx.wrap_socket(sock, server_hostname=host)
