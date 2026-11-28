@@ -34,6 +34,7 @@ command -v python3 >/dev/null || { echo "python3 required" >&2; exit 1; }
 python3 -c "import hashlib" || exit 1
 
 # ---- 1. Cluster-miner wallet --------------------------------------------
+mkdir -p data/tapes data/wallets
 if [ ! -f data/wallets/cluster_miner.json ]; then
   ADDRESS=$(python3 -c "
 import os
