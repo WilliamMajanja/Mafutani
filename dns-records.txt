@@ -1,11 +1,23 @@
-# Netlify DNS A records for mafutani.org
-# Copy into Netlify UI (DNS -> Add record)
+# Mafutani DNS records plan
 
+# ------------------------------------------------------------------
+# NOTE: the apex (mafutani.org) and the app subdomains stay on NETLIFY
+# (the production app). GitHub Pages serves the DOCS on its own
+# subdomain so the two never collide:
+# ------------------------------------------------------------------
+
+# Netlify DNS A records (production app)
 A  @        75.2.60.5
 A  www      75.2.60.5
 A  api      75.2.60.5
 A  app      75.2.60.5
 A  admin    75.2.60.5
 A  auth     75.2.60.5
-A  docs     75.2.60.5
 A  status   75.2.60.5
+
+# GitHub Pages (docs site) — CNAME, not an A record:
+# docs.mafutani.org  ->  williammajanja.github.io
+# (Set on GitHub: repo Settings -> Pages -> custom domain; already
+#  configured via API: cname=docs.mafutani.org. GitHub auto-issues the
+#  TLS certificate once the DNS record resolves.)
+CNAME docs    williammajanja.github.io
