@@ -2398,6 +2398,50 @@ export default async (req: Request): Promise<Response> => {
     }
   }
 
+  // Read-only market data (quotes, screener, universe, bases, stream
+  // status) comes from the edge node when it is configured: the hosted
+  // UI then shows the edge's REAL books, never the synthetic rows of
+  // the hosted database. The edge accepts the shared service token for
+  // exactly these read paths (X-Mafutani-Token); sessions are forwarded
+  // too, but a Netlify session is not an edge session and the token is
+  // what authorizes the read.
+  const READ_PROXY_PATHS = ["/api/quotes", "/api/screener", "/api/symbols",
+    "/api/universe", "/api/bases", "/api/exchanges", "/api/stream/status"];
+  if (READ_PROXY_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"))) {
+    const base = (process.env.CHAIN_API_URL || "").replace(/\/+$/, "");
+    if (base) {
+      const url = new URL(req.url);
+      const target = base + pathname + (url.search || "");
+      const headers: Record<string, string> = { "Content-Type": req.headers.get("content-type") || "application/json" };
+      if (process.env.CHAIN_API_TOKEN) headers["X-Mafutani-Token"] = process.env.CHAIN_API_TOKEN;
+      const chainUser = await currentUser(req);
+      if (chainUser) headers["X-Mafutani-User"] = chainUser.email;
+      if (req.headers.get("x-session")) headers["X-Session"] = req.headers.get("x-session")!;
+      if (req.headers.get("cookie")) headers["Cookie"] = req.headers.get("cookie")!;
+      try {
+        const upstream = await fetch(target, {
+          method: req.method,
+          headers,
+          body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.text(),
+        });
+        if (upstream.status >= 500) {
+          // Edge offline: honest unavailability, never stale synthetic data.
+          return error(502, "Edge market-data service unreachable; it will resume when the edge node is back online.");
+        }
+        const raw = await upstream.arrayBuffer();
+        return new Response(raw, {
+          status: upstream.status,
+          headers: {
+            "Content-Type": upstream.headers.get("content-type") || "application/json",
+            "Cache-Control": "no-store",
+          },
+        });
+      } catch (e) {
+        return error(502, `Edge market-data service unreachable: ${(e as Error).message}`);
+      }
+    }
+  }
+
   const res = await router.handle(req, pathname);
   return res ?? error(404, "not found");
 };

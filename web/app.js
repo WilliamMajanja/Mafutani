@@ -4328,7 +4328,12 @@
     if (h === "/login") { pageLogin(); return; }
     // Require session for app pages: probe entitlements lazily.
     (state.me ? Promise.resolve(state.me) : refreshMe()).then(function (me) {
-      if (!me) { location.hash = "#/login"; pageLogin(); return; }
+      if (!me) {
+        // Remember where the operator was headed so login can return
+        // them to it instead of dumping them on the dashboard.
+        try { sessionStorage.setItem("mafutani_intended", location.hash || "#/dashboard"); } catch (e) {}
+        location.hash = "#/login"; pageLogin(); return;
+      }
       // Own-property lookup only: hash-derived keys must never fall
       // through to inherited Function properties (e.g. "constructor").
       var page = Object.prototype.hasOwnProperty.call(routes, h) ? routes[h] : null;
@@ -4388,7 +4393,12 @@
             return; 
           }
           toast("Welcome back, " + displayName(me) + "!", "success");
-          location.hash = "#/dashboard"; router();
+          var intended = null;
+          try { intended = sessionStorage.getItem("mafutani_intended"); } catch (e) {}
+          try { sessionStorage.removeItem("mafutani_intended"); } catch (e) {}
+          location.hash = (intended && intended.indexOf("#/") === 0 && intended !== "#/login")
+            ? intended : "#/dashboard";
+          router();
         })
         .catch(function (e) {
           console.error("Login error:", e);

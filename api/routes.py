@@ -2261,6 +2261,31 @@ class Router:
             return _err(h, "markets failed: {}".format(e), 500)
 
     # -- auth helpers --------------------------------------------------
+    # Read-only market-data paths a trusted hosting proxy may call with
+    # the shared service token: quotes/screener/symbols/universe/bases/
+    # exchanges/stream-status. Mutating endpoints and account data are
+    # deliberately NOT in this list -- a service token is a read key,
+    # never a session.
+    _SERVICE_READ_PATHS = (
+        "/api/quotes", "/api/screener", "/api/symbols",
+        "/api/universe", "/api/bases", "/api/exchanges",
+        "/api/stream/status",
+    )
+
+    def _is_service_read(self, h):
+        """True when a trusted hosting proxy calls a read-only market
+        data route with the shared service token, so the hosted UI can
+        serve the edge's real (non-synthetic) quotes."""
+        expected = os.environ.get("MAFUTANI_CHAIN_SERVICE_TOKEN", "")
+        if not expected:
+            return False
+        path = urllib.parse.urlsplit(getattr(h, "path", "")).path
+        if not any(path == p or path.startswith(p + "/")
+                   for p in self._SERVICE_READ_PATHS):
+            return False
+        got = h.headers.get("X-Mafutani-Token", "")
+        return bool(got) and hmac.compare_digest(str(got), str(expected))
+
     def _is_service_chain(self, h):
         """True when a trusted hosting proxy calls a chain route with the
         shared service token. Scope is deliberately chain paths only."""
@@ -2747,7 +2772,7 @@ class Router:
         masquerade as market data in user-facing operation.
         """
         user, _s = self._require_user(conn, h)
-        if user is None:
+        if user is None and not self._is_service_read(h):
             return True
         live_only = False
         try:
@@ -3052,7 +3077,7 @@ class Router:
         operator backfills from real sources.
         """
         user, _s = self._require_user(conn, h)
-        if user is None:
+        if user is None and not self._is_service_read(h):
             return True
         from ticks import history
         symbol = (qs.get("symbol", [""])[0] or "").strip().upper()
@@ -3096,7 +3121,7 @@ class Router:
         never padded with simulated data.
         """
         user, _s = self._require_user(conn, h)
-        if user is None:
+        if user is None and not self._is_service_read(h):
             return True
         from engines import longterm
         from ticks import history
@@ -3241,7 +3266,7 @@ class Router:
         movers, regions and coverage, computed from the same screener
         rows every other page uses (no separate data path to drift)."""
         user, _s = self._require_user(conn, h)
-        if user is None:
+        if user is None and not self._is_service_read(h):
             return True
         try:
             rows = self._screener_rows(conn)
@@ -3371,7 +3396,7 @@ class Router:
         logistics hubs). Informational context only -- not legal title,
         registry, or operating status."""
         user, _s = self._require_user(conn, h)
-        if user is None:
+        if user is None and not self._is_service_read(h):
             return True
         try:
             region = (qs.get("region", [""])[0] or "").strip().upper()
