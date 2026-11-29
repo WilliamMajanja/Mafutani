@@ -3240,6 +3240,13 @@ class Router:
             return True
         try:
             rows = self._screener_rows(conn)
+            # Same provenance gate as /api/screener and /api/quotes:
+            # on a live node the intelligence report must not mix
+            # simulated prices into breadth/movers.
+            if self._live_only_quotes():
+                rows = [r for r in rows
+                        if str(r.get("source") or "").strip().lower()
+                        not in ("", "synthetic", "sim")]
         except Exception as e:
             return _err(h, "universe failed: {}".format(e), 500)
 
