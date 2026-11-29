@@ -99,9 +99,12 @@ class Subscriber:
                 self._cond.wait(timeout=remaining)
 
     def pop_many(self, max_n=256, timeout=0.0):
-        """Drain up to max_n ticks without blocking past `timeout`."""
+        """Drain up to max_n ticks without blocking past `timeout`.
+
+        Coalesce subscribers read-and-clear (nothing is ever delivered
+        twice); drop subscribers pop destructively."""
         if self._buf is not None:
-            ticks = self._buf.last_n(max_n)
+            ticks = self._buf.drain(max_n)
             if not ticks:
                 ticks = self._pop_blocking(max_n, timeout)
             else:

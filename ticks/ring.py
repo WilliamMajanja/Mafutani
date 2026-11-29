@@ -113,6 +113,10 @@ class CoalescingRing(RingBuffer):
     ring: when a tick for symbol S arrives and the ring's newest entry is
     already a tick for S, that entry is replaced in place instead of
     appending. The invariant is "at most one pending tick per symbol".
+
+    `drain(n)` is the consumer primitive: it returns the pending ticks AND
+    clears the ring, so a subscriber that falls behind receives the latest
+    state of each symbol exactly once -- never a replayed backlog.
     """
 
     def append(self, item):
@@ -130,3 +134,23 @@ class CoalescingRing(RingBuffer):
             if self._size < self.capacity:
                 self._size += 1
         return item
+
+    def drain(self, n=0):
+        """Read-and-clear: the newest up-to-n pending ticks, oldest first,
+        then empty the ring. The consumer primitive for coalesced
+        subscribers -- nothing is ever delivered twice."""
+        with self._lock:
+            n = int(n or 0)
+            size = min(self._size, n) if n > 0 else self._size
+            out = []
+            if size > 0:
+                start = (self._idx - size) % self.capacity
+                if start + size <= self.capacity:
+                    out = list(self._buf[start:start + size])
+                else:
+                    out = list(self._buf[start:]) + \
+                        list(self._buf[:start + size - self.capacity])
+            self._buf = [None] * self.capacity
+            self._idx = 0
+            self._size = 0
+            return out

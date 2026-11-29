@@ -238,6 +238,22 @@ class HubTests(unittest.TestCase):
         self.assertEqual(len(got), 1)
         self.assertEqual(got[0]["sequence"], 49)
 
+    def test_coalesce_drain_never_delivers_twice(self):
+        hub = TickHub()
+        sub = hub.subscribe("chart", None, capacity=16, policy="coalesce")
+        hub.publish(_tick(symbol="BTCUSD", sequence=1))
+        hub.publish(_tick(symbol="ETHUSD", sequence=1))
+        first = sub.pop_many(100, timeout=0.1)
+        self.assertEqual(len(first), 2)
+        # The ring was cleared by the drain: nothing re-delivers.
+        second = sub.pop_many(100, timeout=0.1)
+        self.assertEqual(second, [])
+        # New ticks after the drain are fresh, exactly once.
+        hub.publish(_tick(symbol="BTCUSD", sequence=2))
+        third = sub.pop_many(100, timeout=0.1)
+        self.assertEqual([t["sequence"] for t in third], [2])
+        self.assertEqual(sub.pop_many(100, timeout=0.1), [])
+
     def test_gap_counting(self):
         hub = TickHub()
         for s in (1, 2, 5, 6, 6, 1):
