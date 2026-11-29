@@ -5,13 +5,16 @@
   var state = { me: null, quotes: {}, sse: null };
 
   // No instrument name is hardcoded anywhere in the UI. The default is
-  // the operator's last-used symbol, else the most liquid instrument in
-  // the live quote feed, else empty — and an empty default makes the
-  // page ask instead of guessing.
+  // the instrument the operator explicitly chose on some page, else the
+  // most liquid instrument in the live quote feed, else empty -- and an
+  // empty default makes the page ask instead of guessing. The key is
+  // written ONLY by explicit user action (typing/selecting a symbol);
+  // pages never auto-persist their resolved default, so a rendered
+  // default can never become a de-facto hardcode.
   function defaultSymbol() {
-    var last = null;
-    try { last = localStorage.getItem("mafutani_last_symbol"); } catch (e) {}
-    if (last) return last;
+    var chosen = null;
+    try { chosen = localStorage.getItem("mafutani_chosen_symbol"); } catch (e) {}
+    if (chosen) return chosen;
     var qs = state.quotes || {};
     var best = "", bestVol = -1;
     Object.keys(qs).forEach(function (s) {
@@ -23,9 +26,11 @@
   }
 
   function rememberSymbol(sym) {
+    // Explicit user choice only: called from input handlers, never from
+    // page render paths.
     if (!sym) return;
     try {
-      localStorage.setItem("mafutani_last_symbol",
+      localStorage.setItem("mafutani_chosen_symbol",
                            String(sym).trim().toUpperCase());
     } catch (e) {}
   }
@@ -1618,7 +1623,6 @@
   function pageChart(sym) {
     hideLogin();
     sym = (sym || defaultSymbol() || "").trim().toUpperCase();
-    rememberSymbol(sym);
     if (!sym) {
       // No default instrument exists yet (fresh device, no quote feed):
       // ask for one. Nothing here hardcodes a symbol.
@@ -1639,7 +1643,10 @@
       var go = function () {
         var v = (document.getElementById("chart-sym-pick") || {}).value;
         var s = (v || "").trim().toUpperCase();
-        if (s) location.hash = "#/chart/" + encodeURIComponent(s);
+        if (s) {
+          rememberSymbol(s);  // explicit operator choice
+          location.hash = "#/chart/" + encodeURIComponent(s);
+        }
       };
       var b = document.getElementById("chart-sym-go");
       if (b) b.onclick = go;
@@ -1662,9 +1669,20 @@
       "<label><input type='checkbox' id='ov-atr' style='width:auto'> ATR</label>" +
       "<label><input type='checkbox' id='ov-dd' style='width:auto'> Drawdown</label>" +
       "<label>TF <select id='c-tf'><option value='1m'>1m</option>" +
-      "<option value='1d'>1d</option></select></label>" +
+      "<option value='1h'>1h</option>" +
+      "<option value='1d'>1d</option>" +
+      "<option value='1y'>1y</option>" +
+      "<option value='5y'>5y</option>" +
+      "<option value='10y'>10y</option>" +
+      "<option value='15y'>15y</option>" +
+      "<option value='20y'>20y</option>" +
+      "<option value='25y'>25y</option>" +
+      "<option value='30y'>30y</option></select></label>" +
       "<label>Limit <input id='c-lim' type='number' value='200' style='width:90px'></label>" +
-      "<button id='c-go' type='button'>Reload</button></div>" +
+      "<button id='c-go' type='button'>Reload</button>" +
+      "<button type='button' id='c-inf'>30y inference</button></div>" +
+      "<div id='c-inf-out' class='kpi-l' style='display:none'></div>" +
+      "<canvas class='chart' id='c-inf-cv' style='display:none;height:220px'></canvas>" +
       "<canvas class='chart' id='cv'></canvas>" +
       "<canvas class='rsi' id='rsi' style='margin-top:8px'></canvas>" +
       "<canvas class='rsi' id='vol' style='margin-top:8px'></canvas>" +
@@ -1777,6 +1795,41 @@
       var lim = document.getElementById("c-lim").value || 200;
       var tf = (document.getElementById("c-tf") || {}).value || "1m";
       document.getElementById("cstats").textContent = "loading…";
+      // Long horizons (1y..30y) read the tiered long-memory store --
+      // the same endpoint every node serves -- instead of the chart
+      // candle endpoint.
+      var mYears = /^(\d+)y$/.exec(tf);
+      if (mYears) {
+        api("GET", "/api/history?symbol=" + encodeURIComponent(sym) +
+            "&years=" + encodeURIComponent(mYears[1]) + "&tf=auto")
+          .then(function (data) {
+            raw = data.candles || [];
+            closes = raw.map(clOf); vols = raw.map(volOf);
+            var used = data.tier_used || "1d";
+            if (!raw.length) {
+              document.getElementById("cstats").textContent =
+                "no " + mYears[1] + "y history for " + sym +
+                " (long memory builds from the live tick stream; " +
+                "operator backfill adds older real data)";
+              render(); return;
+            }
+            var first = closes[0], last = closes[closes.length - 1];
+            var hi = Math.max.apply(null, raw.map(function (c) { return c.h != null ? c.h : c.high; }));
+            var lo = Math.min.apply(null, raw.map(function (c) { return c.l != null ? c.l : c.low; }));
+            var chg = last - first, pct = first ? chg / first * 100 : 0;
+            document.getElementById("cstats").innerHTML =
+              "long memory · " + esc(mYears[1]) + "y window · tier=" + esc(used) +
+              " · n=" + raw.length +
+              " · window≈" + esc(String(data.window_years || "?")) + "y" +
+              " · last=" + num(last) + " · chg=" + (chg >= 0 ? "+" : "") + num(chg) +
+              " (" + (pct >= 0 ? "+" : "") + pct.toFixed(2) + "%) · range " + num(lo) + "–" + num(hi);
+            render();
+          })
+          .catch(function (e) {
+            document.getElementById("cerr").innerHTML = showErr(e);
+          });
+        return;
+      }
       api("GET", "/api/candles?symbol=" + encodeURIComponent(sym) +
           "&tf=" + encodeURIComponent(tf) + "&limit=" + encodeURIComponent(lim))
         .then(function (data) {
@@ -1876,6 +1929,37 @@
       document.getElementById(id).onchange = render;
     });
     document.getElementById("c-go").onclick = load;
+    // 30-year forward inference from the node's own long memory. The
+    // result is a statistical projection (inference), never a forecast.
+    document.getElementById("c-inf").onclick = function () {
+      var out = document.getElementById("c-inf-out");
+      var cv = document.getElementById("c-inf-cv");
+      out.style.display = "";
+      out.textContent = "running 30-year inference over the node's history…";
+      api("GET", "/api/inference/longterm?symbol=" + encodeURIComponent(sym) +
+          "&horizon_years=30")
+        .then(function (p) {
+          if (typeof drawInference !== "function") {
+            out.textContent = "inference chart module missing";
+            return;
+          }
+          drawInference(cv, p);
+          cv.style.display = "";
+          var term = p.terminal || {};
+          var pctFn = function (v) { return num(v, 2); };
+          out.innerHTML =
+            "30-year inference · method: " + esc(p.method) +
+            " · history " + esc(String(p.history_years)) + "y (" + p.history_bars + " bars)" +
+            " · hist vol " + esc(String((p.annualized_vol_hist * 100).toFixed(1))) + "%/y" +
+            " · terminal p5 " + pctFn(term.p5) + " / p50 " + pctFn(term.p50) +
+            " / p95 " + pctFn(term.p95) +
+            " · <span class='sim-mark'>" + esc(p.disclaimer) + "</span>";
+        })
+        .catch(function (e) {
+          out.textContent = "inference unavailable: " + e.message;
+          cv.style.display = "none";
+        });
+    };
     load();
     startSSE(function (q, html, prev) {
       if (q.symbol !== sym) return;
@@ -2139,7 +2223,7 @@
       });
 
     if (symInput) {
-      symInput.oninput = updateQuote;
+      symInput.oninput = function () { rememberSymbol(symbol()); updateQuote(); };
       symInput.onkeydown = function (e) { if (e.key === "Enter") updateQuote(); };
     }
     var refreshBtn = document.getElementById("lab-refresh");
@@ -2178,7 +2262,6 @@
     var preset = (presetSymbol || "").trim().toUpperCase();
     // No deep link: open on the dynamic default, never a hardcoded name.
     if (!preset) preset = defaultSymbol();
-    rememberSymbol(preset);
     // A trading ticket needs the market and the book in front of the
     // operator: what it costs right now, what they already hold, and
     // what a click will actually do. The previous ticket sent the
@@ -2611,6 +2694,7 @@
     priceIn.oninput = renderEstimate;
     qtyEl.oninput = renderEstimate;
     symEl.oninput = function () {
+      rememberSymbol(symbol());  // explicit operator choice
       lastBook = state.quotes[symbol()] || null;
       renderPrice();
       renderPosition();
@@ -2896,10 +2980,12 @@
     }).catch(function () {});
     document.getElementById("b-go").onclick = function () {
       var out = document.getElementById("b-out");
+      var bsym = document.getElementById("b-sym");
+      rememberSymbol(bsym.value);  // explicit operator choice
       out.textContent = "running…";
       api("POST", "/api/backtests", {
         strategy: document.getElementById("b-strat").value,
-        symbol: document.getElementById("b-sym").value
+        symbol: bsym.value
       }).then(function (r) {
         var id = r.id != null ? r.id : (r.backtest && r.backtest.id);
         out.textContent = "created #" + id;
@@ -3738,10 +3824,27 @@
       }).join("") || "<tr><td colspan='4' class='dim'>no audit entries</td></tr>";
 
       var checks = ready.checks || {};
-      var checkRows = Object.keys(checks).map(function (k) {
-        var v = String(checks[k]);
-        var cls = /^(up|configured)$/i.test(v) ? "pos" : "neg";
-        return "<tr><td>" + esc(k) + "</td><td class='" + cls + "'>" + esc(v) + "</td></tr>";
+      // /api/admin/readiness returns checks as either a dict of
+      // name->state (hosted TS) or a list of {name, ok, detail}
+      // objects (Python nodes). Render both, and never stringify an
+      // object into a cell.
+      var checkList = Array.isArray(checks)
+        ? checks.map(function (c) {
+            return {
+              name: c.name || c.id || c.check || c.label || "check",
+              v: c.ok ? (c.state || "pass") : (c.state || "open"),
+              detail: c.detail || c.note || ""
+            };
+          })
+        : Object.keys(checks).map(function (k) {
+            return { name: k, v: String(checks[k]), detail: "" };
+          });
+      var checkRows = checkList.map(function (c) {
+        var v = String(c.v);
+        var cls = /^(up|configured|pass|true|ok)$/i.test(v) ? "pos" : "neg";
+        return "<tr><td>" + esc(c.name) + "</td><td class='" + cls + "'" +
+          (c.detail ? " title='" + esc(c.detail) + "'" : "") + ">" +
+          esc(v) + "</td></tr>";
       }).join("") || "<tr><td colspan='2' class='dim'>no checks</td></tr>";
 
       var themes = ["terminal", "midnight", "graphite", "contrast"];

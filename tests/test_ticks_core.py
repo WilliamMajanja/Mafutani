@@ -606,6 +606,24 @@ class SourcesTests(unittest.TestCase):
         # Non-ticker messages yield nothing.
         self.assertEqual(coinbase_parser(b'{"type":"heartbeat"}'), [])
 
+    def test_coinbase_parser_match_channel(self):
+        from ticks.sources import coinbase_parser
+        payload = json.dumps({
+            "type": "match", "sequence": 777, "product_id": "SOL-USD",
+            "price": "150.25", "size": "2.5", "side": "sell",
+            "time": "2026-11-29T00:00:00Z"}).encode()
+        ticks = coinbase_parser(payload)
+        self.assertEqual(len(ticks), 1)
+        t = ticks[0]
+        self.assertEqual(t["symbol"], "SOLUSD")
+        self.assertEqual(t["side"], "sell")
+        self.assertAlmostEqual(t["last"], 150.25)
+        self.assertAlmostEqual(t["volume"], 2.5)
+        # Trade prints carry the price as the book (no resting quotes).
+        self.assertAlmostEqual(t["bid"], 150.25)
+        self.assertAlmostEqual(t["ask"], 150.25)
+        self.assertEqual(coinbase_parser(b'{"type":"subscriptions"}'), [])
+
     def test_coinbase_source_subscribes_to_routed_pairs(self):
         from ticks.sources import coinbase_pairs_for, coinbase_source
         pairs = coinbase_pairs_for(["BTCUSD", "ETHUSD", "AAPL"])
@@ -616,7 +634,7 @@ class SourcesTests(unittest.TestCase):
         sub = src.subscribe_messages[0]
         self.assertEqual(sub["type"], "subscribe")
         self.assertEqual(sub["product_ids"], ["BTC-USD", "ETH-USD"])
-        self.assertEqual(sub["channels"], ["ticker"])
+        self.assertEqual(sub["channels"], ["ticker", "matches"])
         with self.assertRaises(ValueError):
             coinbase_source(["AAPL"])  # no coinbase route
 

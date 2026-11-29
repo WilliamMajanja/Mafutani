@@ -335,23 +335,40 @@ class NullStore(HotStore):
 
 class LocalCandleStore(HotStore):
     """Persists closed 1m candles into the app's own candles_1m table
-    (the self-hosted twin of the Neon checkpoint path). Used when no
+    (the self-hosted twin of the Neon checkpoint path) and rolls every
+    bar up into the 1h/1d long-memory tiers. Used when no
     MAFUTANI_CHECKPOINT_URL is configured, so the edge node's charts
-    serve real 1m bars aggregated from the live tick stream instead of
-    falling back to daily candles. Batched on the writer thread with
-    retention pruning (MAFUTANI_CANDLE_RETENTION_S, default 7 days)."""
+    serve real 1m bars aggregated from the live tick stream and the
+    long-history/inference endpoints read real tiered memory instead of
+    falling back to synthetic daily candles. Batched on the writer
+    thread; retention per tier is governed by ticks.history."""
 
     name = "local_candles"
 
-    def __init__(self, db_path=None, retention_s=7 * 86400):
+    def __init__(self, db_path=None, retention_s=None):
+        from . import history
         self.path = str(db_path or os.environ.get(
             "DB_PATH", os.path.join("data", "trading.db")))
-        self.retention_s = int(retention_s or 7 * 86400)
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        # Long-memory tiers (1h/1d) are created idempotently at store
+        # init; retention is tiered via history.prune_tiers.
+        try:
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS candles_1m ("
+                " symbol TEXT NOT NULL, ts INTEGER NOT NULL,"
+                " open REAL NOT NULL, high REAL NOT NULL, low REAL NOT NULL,"
+                " close REAL NOT NULL, volume REAL NOT NULL DEFAULT 0,"
+                " source TEXT NOT NULL DEFAULT 'synthetic',"
+                " UNIQUE (symbol, ts))")
+            history.ensure_tiers(self._conn)
+            self._conn.commit()
+        except Exception:
+            pass
         self._writer = _WriterThread(self._write_rows).start()
 
     def _write_rows(self, candles):
+        from . import history
         cur = self._conn.cursor()
         for c in candles:
             try:
@@ -369,10 +386,10 @@ class LocalCandleStore(HotStore):
                      float(c.get("volume") or 0)))
             except Exception:
                 continue
-        # Retention: the 1m table is the chart feed; prune by epoch ts.
-        cutoff = int(time.time()) - self.retention_s
+        # Fold the same closed bars into 1h/1d long memory and apply the
+        # tiered retention schedule (1m/1h/1d) on the writer thread.
         try:
-            cur.execute("DELETE FROM candles_1m WHERE ts < ?", (cutoff,))
+            history.rollup(self._conn, candles, prune=True)
         except Exception:
             pass
         self._conn.commit()
@@ -398,7 +415,7 @@ class LocalCandleStore(HotStore):
         st = self._writer.status()
         st["name"] = self.name
         st["path"] = self.path
-        st["retention_s"] = self.retention_s
+        st["retention_s"] = 0  # tiered; see ticks.history RETAIN_*_S
         return st
 
 

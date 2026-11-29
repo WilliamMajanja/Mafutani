@@ -581,3 +581,22 @@ CREATE TABLE IF NOT EXISTS mft_mpesa_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_mft_mpesa_user ON mft_mpesa_requests(user_id, id);
 CREATE INDEX IF NOT EXISTS idx_mft_mpesa_status ON mft_mpesa_requests(status, id);
+
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT '',
+  updated_by INTEGER,
+  updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now'))
+);
+
+CREATE TABLE IF NOT EXISTS consolidation_bases (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  region TEXT NOT NULL DEFAULT '',
+  country TEXT NOT NULL DEFAULT '',
+  city TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  related_symbols TEXT NOT NULL DEFAULT '[]',
+  UNIQUE (name, region)
+);

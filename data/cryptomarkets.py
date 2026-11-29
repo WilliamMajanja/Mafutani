@@ -24,6 +24,18 @@ CRYPTO_SYMBOLS = (
     ("USDT", "Tether USD", "COINBASE", "USD", "Crypto", 1.0),
     ("BTCUSDT", "Bitcoin / Tether", "COINBASE", "USDT", "Crypto", 65000.0),
     ("ETHUSDT", "Ethereum / Tether", "COINBASE", "USDT", "Crypto", 3500.0),
+    # Additional live Coinbase Exchange books (no API key required):
+    # more pairs => more real tick-by-tick flow and fewer symbols that
+    # would otherwise fall back to synthetic prices.
+    ("SOLUSD", "Solana / US Dollar", "COINBASE", "USD", "Crypto", 150.0),
+    ("XRPUSD", "Ripple / US Dollar", "COINBASE", "USD", "Crypto", 0.6),
+    ("DOGEUSD", "Dogecoin / US Dollar", "COINBASE", "USD", "Crypto", 0.15),
+    ("ADAUSD", "Cardano / US Dollar", "COINBASE", "USD", "Crypto", 0.5),
+    ("LTCUSD", "Litecoin / US Dollar", "COINBASE", "USD", "Crypto", 90.0),
+    ("LINKUSD", "Chainlink / US Dollar", "COINBASE", "USD", "Crypto", 15.0),
+    ("AVAXUSD", "Avalanche / US Dollar", "COINBASE", "USD", "Crypto", 30.0),
+    ("DOTUSD", "Polkadot / US Dollar", "COINBASE", "USD", "Crypto", 6.0),
+    ("BCHUSD", "Bitcoin Cash / US Dollar", "COINBASE", "USD", "Crypto", 400.0),
     # Native CommCoin/MFT reference symbols (operator-configured/reference metadata only;
     # NOT external market liquidity/price guarantees).
     ("MFTUSD", "CommCoin / US Dollar (Reference)", "COMMCOIN", "USD", "Crypto", 100000.0),
@@ -44,6 +56,16 @@ ROUTES = {
     # so it needs a real book rather than a synthetic 1.0000. Coinbase
     # Exchange publishes a USDT-USD book with no API key required.
     "USDT":     (VENUE_COINBASE, "USDT-USD"),
+    # Additional keyless public Coinbase Exchange books.
+    "SOLUSD":   (VENUE_COINBASE, "SOL-USD"),
+    "XRPUSD":   (VENUE_COINBASE, "XRP-USD"),
+    "DOGEUSD":  (VENUE_COINBASE, "DOGE-USD"),
+    "ADAUSD":   (VENUE_COINBASE, "ADA-USD"),
+    "LTCUSD":   (VENUE_COINBASE, "LTC-USD"),
+    "LINKUSD":  (VENUE_COINBASE, "LINK-USD"),
+    "AVAXUSD":  (VENUE_COINBASE, "AVAX-USD"),
+    "DOTUSD":   (VENUE_COINBASE, "DOT-USD"),
+    "BCHUSD":   (VENUE_COINBASE, "BCH-USD"),
     # CommCoin native reference quotes (local/config/chain metadata; clearly labeled).
     "MFTUSD":   (VENUE_COMMCOIN, "MFTUSD"),
     "MFTKES":   (VENUE_COMMCOIN, "MFTKES"),

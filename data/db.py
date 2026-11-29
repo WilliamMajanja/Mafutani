@@ -59,6 +59,76 @@ def close():
 
 def _migrate(conn):
     """Additive migrations for pre-existing DBs (idempotent, sqlite-safe)."""
+    # Operator settings (admin console "Save controls"): key/value store.
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS settings ("
+            " key TEXT PRIMARY KEY,"
+            " value TEXT NOT NULL DEFAULT '',"
+            " updated_by INTEGER,"
+            " updated_at INTEGER NOT NULL DEFAULT (strftime('%s','now')))")
+        conn.commit()
+    except Exception:
+        pass
+    # Consolidation bases (informational logistics context, real
+    # locations; NOT legal title/registry data).
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS consolidation_bases ("
+            " id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            " name TEXT NOT NULL,"
+            " region TEXT NOT NULL DEFAULT '',"
+            " country TEXT NOT NULL DEFAULT '',"
+            " city TEXT NOT NULL DEFAULT '',"
+            " type TEXT NOT NULL DEFAULT '',"
+            " note TEXT NOT NULL DEFAULT '',"
+            " related_symbols TEXT NOT NULL DEFAULT '[]',"
+            " UNIQUE (name, region))")
+        conn.executemany(
+            "INSERT OR IGNORE INTO consolidation_bases"
+            " (name, region, country, city, type, note, related_symbols)"
+            " VALUES (?,?,?,?,?,?,?)",
+            [
+                ("Port of Mombasa", "KENYA", "Kenya", "Mombasa",
+                 "port", "Largest East African port; regional gateway.",
+                 "[]"),
+                ("Port of Lamu", "KENYA", "Kenya", "Lamu", "port",
+                 "LAPSSET corridor deep-water port.", "[]"),
+                ("Naivasha ICD", "KENYA", "Kenya", "Naivasha",
+                 "dryport", "Inland container depot on the SGR.",
+                 "[]"),
+                ("JKIA Nairobi", "KENYA", "Kenya", "Nairobi",
+                 "airport", "Jomo Kenyatta International Airport.",
+                 "[]"),
+                ("Konza Technopolis", "KENYA", "Kenya", "Konza",
+                 "sez", "Planned technology city / SEZ.", "[]"),
+                ("Tatu City", "KENYA", "Kenya", "Kiambu", "sez",
+                 "Private mixed-use special economic zone.", "[]"),
+                ("Dongo Kundu SEZ", "KENYA", "Kenya", "Mombasa",
+                 "sez", "Mombasa port-linked special economic zone.",
+                 "[]"),
+                ("Port of Kisumu", "KENYA", "Kenya", "Kisumu",
+                 "port", "Lake Victoria port.", "[]"),
+                ("Port of Dar es Salaam", "EAC", "Tanzania",
+                 "Dar es Salaam", "port", "Tanzanian gateway port.",
+                 "[]"),
+                ("Port of Djibouti", "EAC", "Djibouti", "Djibouti",
+                 "port", "Red Sea gateway for Ethiopian transit.",
+                 "[]"),
+                ("Port of Rotterdam", "GLOBAL", "Netherlands",
+                 "Rotterdam", "port", "Europe's largest port.", "[]"),
+                ("Port of Singapore", "GLOBAL", "Singapore",
+                 "Singapore", "port", "Major transshipment hub.",
+                 "[]"),
+                ("Jebel Ali Port", "GLOBAL", "UAE", "Dubai", "port",
+                 "Largest Middle East container port.", "[]"),
+                ("Suez Canal Economic Zone", "GLOBAL", "Egypt",
+                 "Suez", "sez", "SCZone industrial/logistics zone.",
+                 "[]"),
+            ])
+        conn.commit()
+    except Exception:
+        pass
     try:
         cols = [r[1] for r in conn.execute("PRAGMA table_info(symbols)").fetchall()]
         for name, ddl in (
@@ -258,6 +328,13 @@ def init_db(db_path=None, schema_path=None):
             conn.executescript(sql)
         _migrate(conn)
         conn.commit()
+        # Long-memory tiers for the tick stream's 1y..30y history reads
+        # and the 30y forward inference. Idempotent.
+        try:
+            from ticks.history import ensure_tiers
+            ensure_tiers(conn)
+        except Exception:
+            pass
     finally:
         # keep shared handle in sync if it points at same path
         pass

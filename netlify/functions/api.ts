@@ -2362,8 +2362,11 @@ export default async (req: Request): Promise<Response> => {
   const { pathname } = new URL(req.url);
 
   // CommCoin/MFT lives in the Python service (chain/ + api/routes.py). The
-  // Netlify port proxies it rather than inventing a second ledger.
-  if (pathname.startsWith("/api/chain/") || pathname === "/api/offramp/mpesa" || pathname.startsWith("/api/offramp/mpesa/")) {
+  // Netlify port proxies it rather than inventing a second ledger. The
+  // long-memory endpoints (/api/history, /api/inference/longterm) live
+  // beside the tick stream on the edge node and are proxied the same way,
+  // so the hosted UI and the tailnet UI serve identical data.
+  if (pathname.startsWith("/api/chain/") || pathname === "/api/offramp/mpesa" || pathname.startsWith("/api/offramp/mpesa/") || pathname === "/api/history" || pathname === "/api/inference/longterm") {
     const base = (process.env.CHAIN_API_URL || "").replace(/\/+$/, "");
     if (!base) {
       return error(503, "CommCoin chain service is not configured (CHAIN_API_URL). Deploy the Python service and point CHAIN_API_URL at it.");

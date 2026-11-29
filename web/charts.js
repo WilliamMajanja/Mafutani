@@ -481,3 +481,64 @@ function drawDrawdown(canvas, closes) {
   ctx.fillStyle = "#7d93a1"; ctx.font = "10px ui-monospace,monospace";
   ctx.fillText("DRAWDOWN · max " + min.toFixed(2) + "%", 6, 12);
 }
+
+// 30-year forward inference fan: percentile paths (p5/p25/p50/p75/p95)
+// of the long-horizon projection, log-scaled. Inference, not prediction.
+function drawInference(canvas, proj) {
+  var s = _panelSetup(canvas, 90), ctx = s.ctx, W = s.W, H = s.H;
+  if (!proj || !proj.bands || !proj.years || !proj.years.length) {
+    ctx.fillStyle = "#7d93a1";
+    ctx.fillText("no inference data", 8, 16);
+    return;
+  }
+  var years = proj.years, n = years.length;
+  var vals = [];
+  ["p5", "p25", "p50", "p75", "p95"].forEach(function (k) {
+    vals = vals.concat(proj.bands[k] || []);
+  });
+  var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals);
+  if (!(hi > lo) || lo <= 0) {
+    ctx.fillStyle = "#7d93a1";
+    ctx.fillText("inference range invalid", 8, 16);
+    return;
+  }
+  var logLo = Math.log(lo), logHi = Math.log(hi);
+  function x(i) { return (i / (n - 1)) * (W - 8) + 4; }
+  function y(v) { return H - 14 - ((Math.log(v) - logLo) / (logHi - logLo)) * (H - 34); }
+  // 25–75 band fill, then percentile lines.
+  var band = ctx.getContext && function (kLo, kHi, fill) {
+    ctx.beginPath();
+    (proj.bands[kHi] || []).forEach(function (v, i) {
+      if (i === 0) ctx.moveTo(x(i), y(v)); else ctx.lineTo(x(i), y(v));
+    });
+    (proj.bands[kLo] || []).slice().reverse().forEach(function (v, i) {
+      var j = (proj.bands[kLo] || []).length - 1 - i;
+      ctx.lineTo(x(j), y(v));
+    });
+    ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill();
+  };
+  band("p25", "p75", "rgba(43,255,163,0.10)");
+  band("p5", "p95", "rgba(43,255,163,0.06)");
+  var styles = { p5: "#5f7a6e", p25: "#7d9d8c", p50: "#2bffa3",
+                 p75: "#7d9d8c", p95: "#5f7a6e" };
+  ["p5", "p25", "p50", "p75", "p95"].forEach(function (k) {
+    var line = proj.bands[k] || [];
+    if (!line.length) return;
+    ctx.beginPath();
+    ctx.strokeStyle = styles[k];
+    ctx.lineWidth = k === "p50" ? 1.6 : 1;
+    line.forEach(function (v, i) {
+      if (i === 0) ctx.moveTo(x(i), y(v)); else ctx.lineTo(x(i), y(v));
+    });
+    ctx.stroke();
+  });
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#2bffa3"; ctx.font = "10px ui-monospace,monospace";
+  ctx.fillText("INFERENCE " + (proj.horizon_years || "") + "y fan · p50 solid · last " +
+    (proj.last_close == null ? "—" : proj.last_close.toFixed(2)), 6, 12);
+  ctx.fillStyle = "#7d93a1";
+  ctx.fillText("p5 " + (proj.terminal && proj.terminal.p5 != null ? proj.terminal.p5.toFixed(2) : "—") +
+    " / p95 " + (proj.terminal && proj.terminal.p95 != null ? proj.terminal.p95.toFixed(2) : "—"),
+    6, H - 4);
+}

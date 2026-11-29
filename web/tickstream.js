@@ -22,11 +22,14 @@ window.TickStream = (function () {
   var pending = {};               // symbol -> newest pending tick
   var series = {};                // symbol -> ring buffer of ticks
   var frameQueued = false;
-  var status = { mode: "OFFLINE", transport: null, ticksPerSec: 0,
+  var status = { mode: "CONNECTING", transport: null, ticksPerSec: 0,
                  latencyMs: null, lastSeq: null, engine: null, npu: null,
                  microblock: null, reconnects: 0 };
   var listeners = [];
   var ws = null, es = null, url = null;
+  // Browser<->node clock offset (ms), estimated from status frames so
+  // the client-side latency fallback is not polluted by clock skew.
+  var clockOffset = 0;
   var tps = { count: 0, windowStart: Date.now() };
   var started = false;  // transports start once per page load
 
@@ -85,9 +88,12 @@ window.TickStream = (function () {
   }
 
   function measureLatency(tick) {
-    if (tick && tick.ingest_ts_ns) {
+    if (tick && tick.ingest_ts_ns && status.latencyMs == null) {
       var ingestMs = Math.floor(tick.ingest_ts_ns / 1e6);
-      if (ingestMs > 0) status.latencyMs = Date.now() - ingestMs;
+      if (ingestMs > 0) {
+        var lat = Date.now() - ingestMs + clockOffset;
+        status.latencyMs = Math.max(0, Math.round(lat));
+      }
     }
     if (tick && tick.sequence != null) status.lastSeq = tick.sequence;
   }
@@ -101,7 +107,7 @@ window.TickStream = (function () {
     if (cls) { node.classList.remove("ok", "warn", "bad"); node.classList.add(cls); }
   }
   function renderStatusBar() {
-    setText("sb-stream", "STREAM " + status.mode, status.mode === "LIVE" ? "ok" : (status.mode === "DEGRADED" ? "warn" : "bad"));
+    setText("sb-stream", "STREAM " + status.mode, status.mode === "LIVE" ? "ok" : (status.mode === "DEGRADED" || status.mode === "CONNECTING" ? "warn" : "bad"));
     setText("sb-tps", status.mode === "DEGRADED" ? "polling" : (status.ticksPerSec + " t/s"), "");
     setText("sb-latency", status.latencyMs == null ? "— ms" : status.latencyMs + " ms", "");
     setText("sb-engine", "NAUTILUS " + (status.engine || "—"), "");
@@ -122,7 +128,15 @@ window.TickStream = (function () {
     var mb = st.microblock && st.microblock.local;
     status.microblock = mb ? mb.mode : null;
     if (hub.ticks_per_second != null) status.ticksPerSec = hub.ticks_per_second;
-    if (hub.avg_latency_ms != null && status.latencyMs == null) status.latencyMs = hub.avg_latency_ms;
+    // Latency: the server-measured ingest->delivery average is always
+    // preferred -- it has no clock-skew component. The client-side
+    // per-tick measure is only a fallback and is corrected for the
+    // browser<->node clock offset measured here.
+    if (st.ts) {
+      var skew = st.ts * 1000 - Date.now();
+      if (Math.abs(skew) < 300000) clockOffset = skew;
+    }
+    if (hub.avg_latency_ms != null) status.latencyMs = hub.avg_latency_ms;
     renderStatusBar();
   }
 

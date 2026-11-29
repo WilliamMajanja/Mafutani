@@ -1846,6 +1846,10 @@ class Router:
             return self._admin_offramp_mpesa_callbacks(conn, h, qs)
         if path == "/api/admin/readiness" and method == "GET":
             return self._admin_readiness(conn, h)
+        if path == "/api/admin/settings" and method == "GET":
+            return self._admin_settings_get(conn, h)
+        if path == "/api/admin/settings" and method == "POST":
+            return self._admin_settings_post(conn, h)
         if path == "/api/admin/external_refs" and method == "GET":
             return self._admin_external_refs(conn, h)
         if path == "/api/admin/external_refs/check" and method == "POST":
@@ -1911,8 +1915,17 @@ class Router:
             return self._allocation(conn, h, qs)
         if path == "/api/candles" and method == "GET":
             return self._candles(conn, h, qs)
+        # long memory: 1..30 year history reads + 30y forward inference
+        if path == "/api/history" and method == "GET":
+            return self._history(conn, h, qs)
+        if path == "/api/inference/longterm" and method == "GET":
+            return self._inference_longterm(conn, h, qs)
         if path == "/api/screener" and method == "GET":
             return self._screener(conn, h, qs)
+        if path == "/api/universe" and method == "GET":
+            return self._universe(conn, h, qs)
+        if path == "/api/bases" and method == "GET":
+            return self._bases(conn, h, qs)
         if path == "/api/exchanges" and method == "GET":
             return self._exchanges(conn, h)
         if path == "/api/analysis" and method == "GET":
@@ -3029,6 +3042,90 @@ class Router:
                               "last": last, "unrealized_pnl": unreal,
                               "round_trip_cost_bps": cost_bps})
 
+    def _history(self, conn, h, qs):
+        """Long-memory read: the last 1/5/10/15/20/25/30 years of bars.
+
+        Served from the tiered candle store (1m -> 1h -> 1d rollups of
+        the live tick stream). `tf=auto` picks the coarsest tier that
+        still covers the requested horizon. Nothing here is synthetic:
+        tiers hold exactly what the live feed produced plus deliberate
+        operator backfills from real sources.
+        """
+        user, _s = self._require_user(conn, h)
+        if user is None:
+            return True
+        from ticks import history
+        symbol = (qs.get("symbol", [""])[0] or "").strip().upper()
+        if not symbol:
+            return _err(h, "symbol required", 400)
+        try:
+            years = float(qs.get("years", ["5"])[0])
+        except (TypeError, ValueError):
+            years = 5.0
+        if years not in history.HORIZONS:
+            return _err(h, "years must be one of {}".format(
+                ", ".join(str(x) for x in history.HORIZONS)), 400)
+        tf = (qs.get("tf", ["auto"])[0] or "auto").strip().lower()
+        if tf not in ("auto", "1m", "1h", "1d"):
+            return _err(h, "tf must be auto/1m/1h/1d", 400)
+        try:
+            bars, tier_used, window = history.read_range(
+                conn, symbol, years, tf=tf)
+        except ValueError as e:
+            return _err(h, str(e), 400)
+        return _send_json(h, {
+            "symbol": symbol, "years": years, "tf": tf,
+            "tier_used": tier_used, "count": len(bars),
+            "window_years": round(window / (365 * 86400), 3),
+            "candles": bars,
+            "note": "tiered long memory of the live tick stream; "
+                    "not synthetic. Coverage is limited by each node's "
+                    "retention and backfill."})
+
+    def _inference_longterm(self, conn, h, qs):
+        """30-year forward inference from the long-memory store.
+
+        Statistical projection (block bootstrap + volatility clustering)
+        over the node's own historical bars. Explicitly inference, not
+        prediction. Requires >=1 year of daily history for the symbol;
+        never padded with simulated data.
+        """
+        user, _s = self._require_user(conn, h)
+        if user is None:
+            return True
+        from engines import longterm
+        from ticks import history
+        symbol = (qs.get("symbol", [""])[0] or "").strip().upper()
+        if not symbol:
+            return _err(h, "symbol required", 400)
+        try:
+            horizon = int(qs.get("horizon_years", ["30"])[0])
+        except (TypeError, ValueError):
+            horizon = 30
+        try:
+            years_back = float(qs.get("years_back", ["30"])[0])
+        except (TypeError, ValueError):
+            years_back = 30.0
+        try:
+            seed = int(qs.get("seed", [str(longterm.DEFAULT_SEED)])[0])
+        except (TypeError, ValueError):
+            seed = longterm.DEFAULT_SEED
+        try:
+            bars, tier_used, window = history.read_range(
+                conn, symbol, years_back, tf="1d")
+        except ValueError as e:
+            return _err(h, str(e), 400)
+        closes = [b.get("close") for b in bars]
+        try:
+            proj = longterm.project(closes, horizon_years=horizon,
+                                    seed=seed)
+        except ValueError as e:
+            return _err(h, str(e), 400)
+        proj["symbol"] = symbol
+        proj["history_window_years"] = round(window / (365 * 86400), 3)
+        proj["history_bars_used"] = len(closes)
+        return _send_json(h, proj)
+
     def _screener_rows(self, conn, min_vol=0.0, max_spread=1e9,
                       exchange=None, asset_type=None, region=None):
         """Shared scanner: per-symbol analysis rows (used by screener,
@@ -3104,6 +3201,7 @@ class Router:
                        "region": rgn,
                        "currency": meta.get("currency", "USD"),
                        "sector": meta.get("sector", ""),
+                       "source": str(qd.get("source") or ""),
                        "bid": _f(qd.get("bid")), "ask": _f(qd.get("ask")),
                        "last": _f(qd.get("last")), "volume": vol,
                        "spread_bps": an.get("spread_bps"),
@@ -3133,6 +3231,186 @@ class Router:
                 rows.append(row)
         return rows
 
+    def _universe(self, conn, h, qs):
+        """Cross-market breadth for the intelligence report: classes,
+        movers, regions and coverage, computed from the same screener
+        rows every other page uses (no separate data path to drift)."""
+        user, _s = self._require_user(conn, h)
+        if user is None:
+            return True
+        try:
+            rows = self._screener_rows(conn)
+        except Exception as e:
+            return _err(h, "universe failed: {}".format(e), 500)
+
+        def change_pct(row):
+            try:
+                sp = row.get("session_pct")
+                if sp is not None:
+                    return float(sp)
+            except (TypeError, ValueError):
+                pass
+            closes = row.get("closes") or []
+            if len(closes) >= 2 and closes[0] and closes[0] > 0:
+                return (closes[-1] - closes[0]) / closes[0] * 100.0
+            return 0.0
+
+        def rsi14(closes, periods=14):
+            try:
+                closes = [float(c) for c in (closes or [])[- (periods + 1):]]
+            except (TypeError, ValueError):
+                return None
+            if len(closes) < periods + 1:
+                return None
+            gains, losses = 0.0, 0.0
+            for i in range(1, periods + 1):
+                d = closes[i] - closes[i - 1]
+                gains += max(d, 0.0)
+                losses += max(-d, 0.0)
+            if losses == 0:
+                return 100.0
+            rs = (gains / periods) / (losses / periods)
+            return round(100.0 - 100.0 / (1.0 + rs), 1)
+
+        instruments, gainers, losers = [], [], []
+        classes = {}
+        regions = {}
+        up = down = flat = 0
+        with_data = 0
+        for row in rows:
+            chg = change_pct(row)
+            if chg > 0.05:
+                up += 1
+            elif chg < -0.05:
+                down += 1
+            else:
+                flat += 1
+            closes = row.get("closes") or []
+            if closes:
+                with_data += 1
+            inst = {"symbol": row.get("symbol"), "name": row.get("name"),
+                    "asset_type": row.get("asset_type"),
+                    "last": row.get("last"), "change_pct": round(chg, 3),
+                    "regime": row.get("regime"),
+                    "region": row.get("region")}
+            instruments.append(inst)
+            mov = {"symbol": row.get("symbol"), "last": row.get("last"),
+                   "change_pct": round(chg, 3),
+                   "trend": row.get("regime") or "—",
+                   "rsi14": rsi14(closes),
+                   "asset_type": row.get("asset_type")}
+            if chg > 0.05:
+                gainers.append(mov)
+            elif chg < -0.05:
+                losers.append(mov)
+            at = row.get("asset_type") or "other"
+            cls = classes.setdefault(
+                at, {"asset_type": at, "count": 0, "up": 0, "down": 0,
+                     "chg_sum": 0.0, "rsi_sum": 0.0, "rsi_n": 0})
+            cls["count"] += 1
+            if chg > 0.05:
+                cls["up"] += 1
+            elif chg < -0.05:
+                cls["down"] += 1
+            cls["chg_sum"] += chg
+            r14 = rsi14(closes)
+            if r14 is not None:
+                cls["rsi_sum"] += r14
+                cls["rsi_n"] += 1
+            rgn = row.get("region") or "unassigned"
+            rg = regions.setdefault(rgn, {"region": rgn, "count": 0,
+                                          "up": 0, "down": 0})
+            rg["count"] += 1
+            if chg > 0.05:
+                rg["up"] += 1
+            elif chg < -0.05:
+                rg["down"] += 1
+
+        gainers.sort(key=lambda r: r["change_pct"], reverse=True)
+        losers.sort(key=lambda r: r["change_pct"])
+        class_rows = [{
+            "asset_type": c["asset_type"], "count": c["count"],
+            "up": c["up"], "down": c["down"],
+            "avg_change_pct": round(c["chg_sum"] / c["count"], 3)
+            if c["count"] else None,
+            "avg_rsi": round(c["rsi_sum"] / c["rsi_n"], 1)
+            if c["rsi_n"] else None,
+        } for c in classes.values()]
+        breadth = {"up": up, "down": down, "flat": flat,
+                   "total": len(rows)}
+        regime = "mixed"
+        if breadth["total"] >= 5:
+            if up > down * 1.5:
+                regime = "risk-on"
+            elif down > up * 1.5:
+                regime = "risk-off"
+        return _send_json(h, {
+            "scanned": len(rows), "regime": regime,
+            "breadth": breadth,
+            "classes": class_rows,
+            "gainers": gainers[:10], "losers": losers[:10],
+            "regions": list(regions.values()),
+            "instruments": instruments,
+            "coverage": {"instruments": len(rows),
+                         "with_data": with_data}})
+
+    def _bases(self, conn, h, qs):
+        """Consolidation bases (ports, airports, docks, SEZs, dry ports,
+        logistics hubs). Informational context only -- not legal title,
+        registry, or operating status."""
+        user, _s = self._require_user(conn, h)
+        if user is None:
+            return True
+        try:
+            region = (qs.get("region", [""])[0] or "").strip().upper()
+            btype = (qs.get("type", [""])[0] or "").strip().lower()
+            symbol = (qs.get("symbol", [""])[0] or "").strip().upper()
+            sql = ("SELECT * FROM consolidation_bases WHERE 1=1")
+            args = []
+            if region:
+                sql += " AND region = ?"
+                args.append(region)
+            if btype:
+                sql += " AND type = ?"
+                args.append(btype)
+            sql += " ORDER BY region, type, name"
+            rows = conn.execute(sql, args).fetchall()
+        except Exception as e:
+            return _err(h, "bases failed: {}".format(e), 500)
+        import json as _json
+        bases = []
+        types = {}
+        for r in rows:
+            d = _row_to_dict(r)
+            try:
+                d["related_symbols"] = _json.loads(
+                    d.get("related_symbols") or "[]")
+            except Exception:
+                d["related_symbols"] = []
+            if symbol and symbol not in d["related_symbols"]:
+                continue
+            bases.append(d)
+            types[d.get("type", "")] = types.get(d.get("type", ""), 0) + 1
+        return _send_json(h, {"bases": bases, "types": types})
+
+    def _live_only_quotes(self):
+        """True when this node runs a REAL tick source (not the
+        simulator) and the operator has not opted back into synthetic
+        books (MAFUTANI_ALLOW_SYNTHETIC_QUOTES=1). When true, synthetic
+        prices are excluded from user-facing quote/screener responses:
+        a simulated price must never masquerade as market data."""
+        try:
+            from ticks.engine import engine_enabled
+            if not engine_enabled():
+                return False
+            src = os.environ.get("MAFUTANI_TICKS_SOURCE",
+                                 "sim").strip().lower()
+            return src not in ("", "sim", "simulator") and \
+                os.environ.get("MAFUTANI_ALLOW_SYNTHETIC_QUOTES",
+                               "0") != "1"
+        except Exception:
+            return False
+
     def _screener(self, conn, h, qs):
         try:
             min_vol = float((qs.get("min_vol", ["0"])[0] or 0))
@@ -3149,6 +3427,21 @@ class Router:
             out = self._screener_rows(conn, min_vol=min_vol, max_spread=max_spread,
                                       exchange=exchange, asset_type=asset_type,
                                       region=region)
+            # Provenance gate: on a live node, drop synthetic-only books
+            # from the assets browser unless the operator opts back in.
+            live_only = self._live_only_quotes()
+            if live_only:
+                kept = []
+                for row in out:
+                    src = str(row.get("source") or
+                              row.get("quote_source") or "").strip().lower()
+                    if src in ("", "synthetic", "sim"):
+                        continue
+                    kept.append(row)
+                return _send_json(h, {"results": kept,
+                                      "live_only": True,
+                                      "synthetic_excluded":
+                                          len(out) - len(kept)})
             return _send_json(h, {"results": out})
         except Exception as e:
             return _err(h, "screener failed: {}".format(e), 500)
@@ -5477,24 +5770,47 @@ class Router:
         # the same row, so this is the single source of truth for the
         # displayed balance.
         cash = 0.0
+        starting = 0.0
         try:
             acct = conn.execute(
-                "SELECT cash FROM accounts WHERE user_id = ?",
+                "SELECT cash, starting_cash FROM accounts WHERE user_id = ?",
                 (ud["id"],)).fetchone()
             if acct is not None:
                 cash = float(acct["cash"] or 0.0)
+                starting = float(acct["starting_cash"] or 0.0)
         except Exception:
             cash = 0.0
+            starting = 0.0
+        # Paper availability: the Python node trades paper unless the
+        # operator forced live-only (MAFUTANI_LIVE_ONLY=1). The hosted
+        # port is live-only; both surfaces must agree on what the
+        # buttons can do.
+        paper_enabled = os.environ.get("MAFUTANI_LIVE_ONLY",
+                                       "0") != "1"
+        return_pct = None
+        base = starting or (starting + sum(
+            float(_row_to_dict(r).get("realized_pnl") or 0)
+            for r in all_rows))
+        if base > 0:
+            return_pct = round((total_unreal + total_real) / base * 100.0, 4)
         return _send_json(h, {"positions": out_pos,
                               "fills": [_row_to_dict(f) for f in fills],
                               "cash": round(cash, 2),
+                              "starting_cash": round(starting, 2),
+                              "paper_enabled": paper_enabled,
                               "live_trading_enabled": live_enabled,
+                              "live_venue": None,
+                              "live_reason": (
+                                  "live execution is not configured on "
+                                  "this node (paper venue)"),
                               "tier": ud.get("tier", ""),
                               "default_broker": "paper",
                               "commcoin": self._commcoin_block(ud),
                               "summary": {"unrealized_pnl": round(total_unreal, 2),
                                           "realized_pnl": round(total_real, 2),
-                                          "total_pnl": round(total_unreal + total_real, 2)}})
+                                          "total_pnl": round(total_unreal + total_real, 2),
+                                          "starting_cash": round(starting, 2),
+                                          "return_pct": return_pct}})
 
     def _commcoin_block(self, ud):
         """The portfolio's CommCoin wallet summary, mirroring the hosted
@@ -5516,11 +5832,10 @@ class Router:
                     try:
                         from chain.wallet import Wallet
                         winfo = Wallet(path).load().info(c) or {}
-                        if winfo.get("exists"):
-                            try:
-                                balance = float(winfo.get("balance_mft") or 0)
-                            except (TypeError, ValueError):
-                                balance = None
+                        try:
+                            balance = float(winfo.get("balance_mft") or 0)
+                        except (TypeError, ValueError):
+                            balance = None
                     except Exception:
                         balance = None
                 price = 0.0
@@ -6132,11 +6447,26 @@ class Router:
             "No replacement for audits. Production reliance requires independent crypto/consensus/security audits, formal/threat modeling, adversarial/fuzz/fork-stall testing, vetted standardized PQC migration (e.g., SLH-DSA/ML-DSA or audited implementations) with versioned test vectors, and operator compliance/custody controls.",
             "Land/asset transaction metadata/hash anchors are NOT legal title, NOT a registry, and NOT proof of ownership/enforceability. 'Any size' is technically bounded (UTXOs, tx/block bounds, memo/record limits, wallet PQC signature capacity, token expiry). Current token expiry semantics may be unsuitable for durable land/title.",
         ]
+        # Wiki articles resolve to this request's host, never a
+        # hardcoded domain; the hosted TS port serves the same articles.
+        site_url = ""
+        try:
+            host = (h.headers.get("Host") or "").split(":")[0].strip()
+            if host:
+                site_url = "https://" + host
+        except Exception:
+            site_url = ""
+        try:
+            from core.wiki import wiki_articles
+            wiki = wiki_articles(site_url)
+        except Exception:
+            wiki = []
         return _send_json(h, {
             "ok": True,
             "summary": summary,
             "caveats": caveats,
             "document": doc,
+            "wiki": wiki,
             "path": "docs/POLICIES.md",
         })
 
@@ -6711,6 +7041,75 @@ class Router:
         _audit(conn, ud["id"], "admin.external_refs.check", ud.get("tier",""), "admin", {"ids": [r.get("id") for r in results]})
         return _send_json(h, {"ok": True, "results": results, "policy": "REPORT ONLY. No auto-update, no auto-apply, no code fetch into runtime. Manual security review required."})
 
+
+    def _settings_defaults(self):
+        """Operator settings with honest defaults; persisted in the
+        settings table. Missing keys fall back to these (and env)."""
+        return {
+            "order_approval_required": "false",
+            "cash_approval_required": "true",
+            "live_trading_enabled": "false",
+            "order_consensus_threshold": "100000",
+            "mpesa_c2c_number": str(os.environ.get("MAFUTANI_MPESA_C2C_NUMBER")
+                                    or ""),
+            "mpesa_c2c_name": str(os.environ.get("MAFUTANI_MPESA_C2C_NAME")
+                                  or "Mafutani"),
+            "usd_kes_rate": str(os.environ.get("MAFUTANI_USD_KES_RATE")
+                                or "130"),
+            "mft_usd_price": str(os.environ.get("MAFUTANI_MFT_USD_PRICE")
+                                 or "0"),
+            "manual_execution_only": "true",
+        }
+
+    def _settings_load(self, conn):
+        out = dict(self._settings_defaults())
+        try:
+            for r in conn.execute("SELECT key, value FROM settings").fetchall():
+                out[str(r["key"])] = str(r["value"])
+        except Exception:
+            pass
+        return out
+
+    def _admin_settings_get(self, conn, h):
+        user, _s = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        return _send_json(h, {"settings": self._settings_load(conn)})
+
+    def _admin_settings_post(self, conn, h):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_admin(conn, h, user):
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        values = data.get("settings") if isinstance(
+            data.get("settings"), dict) else (data or {})
+        if not isinstance(values, dict):
+            return _err(h, "settings must be an object", 400)
+        ud = _row_to_dict(user)
+        now = int(time.time())
+        allowed = set(self._settings_defaults().keys())
+        for k, v in values.items():
+            k = str(k)
+            if k not in allowed:
+                continue
+            conn.execute(
+                "INSERT INTO settings (key, value, updated_by, updated_at)"
+                " VALUES (?,?,?,?)"
+                " ON CONFLICT(key) DO UPDATE SET value = excluded.value,"
+                " updated_by = excluded.updated_by,"
+                " updated_at = excluded.updated_at",
+                (k, str(v), ud.get("id"), now))
+        conn.commit()
+        return _send_json(h, {"settings": self._settings_load(conn)})
 
     def _admin_readiness(self, conn, h):
         """Operator readiness checklist (preventive controls). NOT a safety/compliance guarantee."""

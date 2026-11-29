@@ -230,31 +230,59 @@ def kraken_parser(payload):
 
 
 def coinbase_parser(payload):
-    """Parser for the Coinbase Exchange public `ticker` channel.
+    """Parser for the Coinbase Exchange public `ticker` + `matches`
+    channels.
 
     The ticker channel pushes a message on every trade AND on top-of-book
     changes, so each message is a genuine tick-by-tick update: sequence
     numbers are preserved for gap detection, and best_bid/best_ask give
-    a two-sided book. Pair names like BTC-USD map back to BTCUSD.
+    a two-sided book. The matches channel adds one trade-print message
+    per execution (with side and size), roughly doubling the tick flow.
+    Pair names like BTC-USD map back to BTCUSD.
     """
     try:
         msg = json.loads(payload.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return []
-    if not isinstance(msg, dict) or msg.get("type") != "ticker":
+    if not isinstance(msg, dict):
         return []
-    product = str(msg.get("product_id") or "")
-    return [{
-        "symbol": product.replace("-", ""),
-        "venue": "coinbase",
-        "bid": float(msg.get("best_bid") or 0),
-        "ask": float(msg.get("best_ask") or 0),
-        "last": float(msg.get("price") or 0),
-        "volume": float(msg.get("last_size") or 0),
-        "sequence": msg.get("sequence"),
-        "exchange_ts_ns": now_ns(),
-        "ingest_ts_ns": now_ns(),
-    }]
+    mtype = msg.get("type")
+    if mtype == "ticker":
+        product = str(msg.get("product_id") or "")
+        return [{
+            "symbol": product.replace("-", ""),
+            "venue": "coinbase",
+            "bid": float(msg.get("best_bid") or 0),
+            "ask": float(msg.get("best_ask") or 0),
+            "last": float(msg.get("price") or 0),
+            "volume": float(msg.get("last_size") or 0),
+            "sequence": msg.get("sequence"),
+            "exchange_ts_ns": now_ns(),
+            "ingest_ts_ns": now_ns(),
+        }]
+    if mtype in ("match", "last_match"):
+        # Trade print: price and size only (no resting book). Carries the
+        # taker side; bid/ask are set to the trade price so downstream
+        # consumers of the common tick shape keep working.
+        product = str(msg.get("product_id") or "")
+        try:
+            px = float(msg.get("price") or 0)
+            sz = float(msg.get("size") or 0)
+        except (TypeError, ValueError):
+            return []
+        return [{
+            "symbol": product.replace("-", ""),
+            "venue": "coinbase",
+            "bid": px,
+            "ask": px,
+            "last": px,
+            "volume": sz,
+            "side": str(msg.get("side") or ""),
+            "sequence": msg.get("sequence"),
+            "exchange_ts_ns": now_ns(),
+            "ingest_ts_ns": now_ns(),
+        }]
+    return []
 
 
 def coinbase_pairs_for(symbols):
@@ -288,7 +316,7 @@ def coinbase_source(symbols, url="wss://ws-feed.exchange.coinbase.com"):
         subscribe_messages=[{
             "type": "subscribe",
             "product_ids": list(pairs),
-            "channels": ["ticker"],
+            "channels": ["ticker", "matches"],
         }])
 
 
