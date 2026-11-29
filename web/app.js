@@ -1623,12 +1623,26 @@
         "autocomplete='off' spellcheck='false' placeholder='SYMBOL' size='12'>" +
         "<datalist id='chart-sym-list'></datalist>" +
         "<button type='button' id='chart-sym-go' class='primary'>Open chart</button></div>";
-      api("GET", "/api/symbols").then(function (r) {
+      // Offer only instruments with REAL live data (the quotes endpoint
+      // is provenance-gated on live nodes), so the picker cannot lead
+      // to an empty chart. Fall back to the full catalog only when the
+      // quote feed is unavailable.
+      api("GET", "/api/quotes").then(function (r) {
+        var syms = (r && r.quotes) || [];
+        var list = syms.map(function (q) { return q.symbol; });
+        if (!list.length) {
+          return api("GET", "/api/symbols").then(function (d) {
+            return ((d && (d.symbols || d.items)) || []).map(function (s) {
+              return typeof s === "string" ? s : (s.symbol || s.name);
+            });
+          });
+        }
+        return list;
+      }).then(function (syms) {
         var dl = document.getElementById("chart-sym-list");
         if (!dl) return;
-        dl.innerHTML = ((r && (r.symbols || r.items)) || []).map(function (s) {
-          var sym2 = typeof s === "string" ? s : (s.symbol || s.name);
-          return sym2 ? "<option value='" + esc(sym2) + "'></option>" : "";
+        dl.innerHTML = (syms || []).map(function (s) {
+          return s ? "<option value='" + esc(s) + "'></option>" : "";
         }).join("");
       }).catch(function () {});
       var go = function () {
