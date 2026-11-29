@@ -200,7 +200,9 @@ class TickHub:
                 continue
             if sub.push(tick):
                 delivered += 1
-            self._note_latency_ns(tick, now_ns)
+        # Latency is a property of the tick, not of each subscriber:
+        # record it once per published tick.
+        self._note_latency_ns(tick, now_ns)
         self._note_metrics(1)
         self._delivered += delivered
         return delivered

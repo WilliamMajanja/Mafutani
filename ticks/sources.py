@@ -30,6 +30,9 @@ from .schema import normalize, now_ns
 from .sim import TickSimulator
 
 DEFAULT_BATCH = 256
+# Wall-clock budget for one source read cycle. Batching must not turn
+# into latency: ticks are published within ~this window of ingest.
+BATCH_WINDOW_S = 0.1
 
 
 class SimSource:
@@ -139,9 +142,17 @@ class WebSocketSource:
                     time.sleep(min(backoff, self.backoff_cap))
                     return out
             ws = self._ws
+        # Latency budget: collect for at most BATCH_WINDOW_S before
+        # returning, even when far from max_ticks. Without this, a
+        # 14 t/s feed fills a 256-tick batch in ~18s and every tick is
+        # published seconds stale -- the whole stream feels slow.
+        deadline = time.monotonic() + BATCH_WINDOW_S
         while len(out) < max_ticks:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             try:
-                opcode, payload = ws.recv(timeout=1.0)
+                opcode, payload = ws.recv(timeout=min(1.0, remaining))
             except (WSClosed, WSProtocolError, OSError):
                 with self._lock:
                     if self._ws is ws:
