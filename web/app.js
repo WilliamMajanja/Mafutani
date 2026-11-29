@@ -4290,6 +4290,7 @@
   var routes = {
     "/login": pageLogin, "/dashboard": pageDashboard, "/screener": pageScreener,
     "/stream": pageStream,
+    "/chart": pageChart,
     "/scalp-lab": pageScalpLab, "/scalp-live": pageScalpLive, "/backtests": pageBacktests,
     "/portfolio": pagePortfolio, "/journal": pageJournal, "/news": pageNews,
     "/arbitrage": pageArbitrage, "/cot": pageCot,
