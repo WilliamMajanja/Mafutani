@@ -2787,6 +2787,23 @@
       .catch(function () { /* autocomplete is optional */ });
   }
 
+  function pageStream() {
+    hideLogin();
+    if (!window.MafutaniStream) {
+      view().innerHTML = "<h2>Live Stream</h2><p class='error'>stream module failed to load</p>";
+      return;
+    }
+    var api = window.MafutaniStream.render(view(), function () {
+      return state.quotes;
+    });
+    // Every tick the stream hook sees (live or degraded polling) feeds
+    // the board + the scroll; leaving the page detaches automatically.
+    startSSE(function (q, badge, prev) {
+      api.onTick(q, prev);
+    });
+    pageEvery(function () { api.tick(1000); }, 1000);
+  }
+
   function pageBacktests() {
     hideLogin();
     view().innerHTML = "<h2>Backtests</h2><div class='card'><h3>Run</h3><div class='row'>" +
@@ -4072,6 +4089,7 @@
   // ---- Router ---------------------------------------------------------------
   var routes = {
     "/login": pageLogin, "/dashboard": pageDashboard, "/screener": pageScreener,
+    "/stream": pageStream,
     "/scalp-lab": pageScalpLab, "/scalp-live": pageScalpLive, "/backtests": pageBacktests,
     "/portfolio": pagePortfolio, "/journal": pageJournal, "/news": pageNews,
     "/arbitrage": pageArbitrage, "/cot": pageCot,

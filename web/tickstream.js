@@ -207,11 +207,20 @@ window.TickStream = (function () {
     if (!started) {
       started = true;
       // Probe the stream status endpoint first: it tells us authoritatively
-      // whether the tick engine exists here before we open a socket.
+      // whether the tick engine exists here before we open a socket, and
+      // (on hosted deployments) where the operator's edge daemon lives.
       fetch(base() + "/api/stream/status", { credentials: "same-origin" })
         .then(function (r) { return r.json(); })
         .then(function (st) {
-          if (st && st.enabled === false) { degrade(); return; }
+          if (st && st.edge_stream_url) {
+            // Hosted/remote edge: the operator configured the stream
+            // daemon URL (e.g. a tailnet HTTPS endpoint). Use it.
+            try {
+              localStorage.setItem("mafutani_stream_url", st.edge_stream_url);
+            } catch (e) {}
+            url = st.edge_stream_url;
+          }
+          if (st && st.enabled === false && !url) { degrade(); return; }
           applyStreamStatus(st);
           connectWS();
         })
