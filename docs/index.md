@@ -25,6 +25,7 @@
 | [EDGE_PI5_PIZERO_RUNBOOK.md](EDGE_PI5_PIZERO_RUNBOOK.md) | Pi 5 + Hailo-10H, Pi Zero cluster, own-Tailscale onboarding, Netlify/Neon preservation |
 | [EDGE_TICK_STREAM_PLAN.md](EDGE_TICK_STREAM_PLAN.md) | Architecture, cloud-compatibility audit & purge plan |
 | [STREAMING_GUIDE.md](STREAMING_GUIDE.md) | Live tick stream operations: transports, latency, provenance, long memory, node recovery |
+| [INVESTOR_LAB.md](INVESTOR_LAB.md) | The Investor Lab on both edge devices (Pi 5 + pinet-alpha): components, access, sync, lab rules |
 | [../SECURITY.md](../SECURITY.md) | Vulnerability reporting & sensitive areas |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Contribution workflow & quality checklist |
 | [../CHANGELOG.md](../CHANGELOG.md) | Notable changes |
