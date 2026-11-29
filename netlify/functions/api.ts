@@ -162,11 +162,13 @@ router.on("POST", "/api/admin/seed", async ({ req }) => {
     }
   }
   const results: any[] = [];
+  const adminCash = parseFloat(process.env.MAFUTANI_SEED_ADMIN_CASH || "100000000");
+  const userCash = parseFloat(process.env.MAFUTANI_SEED_USER_CASH || "100000");
   for (const a of accounts) {
     try {
       const hash = hashPassword(a.password);
       await db()`INSERT INTO users (email, password_hash, tier) VALUES (${a.email}, ${hash}, ${a.tier}) ON CONFLICT (email) DO UPDATE SET password_hash = ${hash}, tier = ${a.tier}`;
-      const start = a.tier === "Admin" ? 100_000_000 : 100_000;
+      const start = a.tier === "Admin" ? adminCash : userCash;
       await db()`INSERT INTO accounts (user_id, cash, starting_cash) SELECT id, ${start}, ${start} FROM users WHERE email = ${a.email} ON CONFLICT (user_id) DO NOTHING`;
       try { await db()`INSERT INTO risk_limits (user_id) SELECT id FROM users WHERE email = ${a.email} ON CONFLICT (user_id) DO NOTHING`; } catch (e) { /* table may not exist */ }
       results.push({ email: a.email, status: "ok" });

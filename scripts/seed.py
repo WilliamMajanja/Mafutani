@@ -27,8 +27,8 @@ HASH_ITERATIONS = 200_000
 # The credential ledger lives in core/devaccounts so the seeder and the
 # server's boot log always agree. Re-exported here for convenience.
 from core.devaccounts import (  # noqa: E402
-    TEST_USERS, is_managed, local_dev_password as _local_dev_password,
-    password_for, tier_for, format_ledger,
+    is_managed, password_for, tier_for, format_ledger,
+    dev_accounts_allowed, dev_password,
 )
 from core import devaccounts  # noqa: E402
 
@@ -39,26 +39,31 @@ def _hash_pw(password):
 
 
 def seed_users(conn):
-    """Upsert canonical accounts (tier/password enforced) and reset every
-    other *.local dev account to its deterministic password."""
-    for email, password, tier in TEST_USERS:
-        conn.execute(
-            "INSERT INTO users (email, password_hash, tier, disabled)"
-            " VALUES (?, ?, ?, 0)"
-            " ON CONFLICT(email) DO UPDATE SET tier = excluded.tier,"
-            " disabled = 0, password_hash = excluded.password_hash",
-            (email, _hash_pw(password), tier))
-    # Deterministic passwords for signup-created *.local accounts.
+    """Managed `@local` accounts, ONLY when the operator has explicitly
+    enabled them (MAFUTANI_ALLOW_DEV_ACCOUNTS=1) and chosen a password
+    (MAFUTANI_DEV_ACCOUNT_PASSWORD). A stock seed creates NO known
+    credentials: no password literal exists in this repository."""
+    if not dev_accounts_allowed():
+        print("dev accounts disabled (MAFUTANI_ALLOW_DEV_ACCOUNTS=1 to "
+              "enable); seeding no users")
+        return
+    if not dev_password():
+        print("dev accounts enabled but no MAFUTANI_DEV_ACCOUNT_PASSWORD "
+              "set; seeding no users")
+        return
+    # One operator-chosen password for every managed account.
     rows = conn.execute(
-        "SELECT email FROM users WHERE email LIKE ?", (devaccounts.LOCAL_PATTERN,)
-    ).fetchall()
+        "SELECT email FROM users WHERE email LIKE ?",
+        (devaccounts.LOCAL_PATTERN,)).fetchall()
     for r in rows:
         em = r["email"] if hasattr(r, "keys") else r[0]
-        if tier_for(em) is not None:
-            continue
-        conn.execute("UPDATE users SET password_hash = ?, disabled = 0"
-                     " WHERE email = ?", (_hash_pw(_local_dev_password(em)), em))
+        conn.execute(
+            "UPDATE users SET password_hash = ?, disabled = 0,"
+            " tier = COALESCE(?, 'Free') WHERE email = ?",
+            (_hash_pw(dev_password()), tier_for(em), em))
     conn.commit()
+    print("seeded {} managed dev account(s) with the operator password"
+          .format(len(rows)))
 
 
 # ---------------------------------------------------------------- universe

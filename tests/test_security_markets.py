@@ -397,31 +397,76 @@ class TestDevAccounts(unittest.TestCase):
         self.assertFalse(self.da.is_managed("a@local.evil.com"))
         self.assertFalse(self.da.is_managed(""))
 
-    def test_canonical_accounts_have_tier_and_password(self):
-        for email, pw, tier in self.da.TEST_USERS:
-            self.assertEqual(self.da.tier_for(email), tier, email)
-            self.assertEqual(self.da.password_for(email), pw, email)
+    def test_no_known_credentials_by_default(self):
+        # Stock deployment: the dev-account system is OFF, so no email
+        # has a known password and no tier is assigned from code.
+        for var in ("MAFUTANI_ALLOW_DEV_ACCOUNTS",
+                    "MAFUTANI_DEV_ACCOUNT_PASSWORD"):
+            os.environ.pop(var, None)
+        self.assertFalse(self.da.dev_accounts_allowed())
+        self.assertIsNone(self.da.password_for("demo@local"))
+        self.assertIsNone(self.da.tier_for("demo@local"))
 
-    def test_signup_accounts_get_deterministic_password(self):
-        self.assertEqual(self.da.password_for("bob@local"), "dev-bob")
-        self.assertIsNone(self.da.tier_for("bob@local"))
+    def test_operator_password_when_enabled(self):
+        os.environ["MAFUTANI_ALLOW_DEV_ACCOUNTS"] = "1"
+        os.environ["MAFUTANI_DEV_ACCOUNT_PASSWORD"] = "operator-chosen-1"
+        try:
+            self.assertEqual(self.da.password_for("demo@local"),
+                             "operator-chosen-1")
+            self.assertEqual(self.da.password_for("bob@local"),
+                             "operator-chosen-1")
+            # Tier defaults to Free unless the operator maps it.
+            self.assertEqual(self.da.tier_for("bob@local"), "Free")
+        finally:
+            os.environ.pop("MAFUTANI_ALLOW_DEV_ACCOUNTS", None)
+            os.environ.pop("MAFUTANI_DEV_ACCOUNT_PASSWORD", None)
+
+    def test_enabled_without_password_refuses(self):
+        os.environ["MAFUTANI_ALLOW_DEV_ACCOUNTS"] = "1"
+        os.environ.pop("MAFUTANI_DEV_ACCOUNT_PASSWORD", None)
+        try:
+            self.assertIsNone(self.da.password_for("demo@local"))
+        finally:
+            os.environ.pop("MAFUTANI_ALLOW_DEV_ACCOUNTS", None)
+
+    def test_operator_tier_mapping(self):
+        os.environ["MAFUTANI_ALLOW_DEV_ACCOUNTS"] = "1"
+        os.environ["MAFUTANI_DEV_ACCOUNT_PASSWORD"] = "p"
+        os.environ["MAFUTANI_DEV_ACCOUNT_TIERS"] = "admin@local=Admin"
+        try:
+            self.assertEqual(self.da.tier_for("admin@local"), "Admin")
+            self.assertEqual(self.da.tier_for("bob@local"), "Free")
+        finally:
+            os.environ.pop("MAFUTANI_ALLOW_DEV_ACCOUNTS", None)
+            os.environ.pop("MAFUTANI_DEV_ACCOUNT_PASSWORD", None)
+            os.environ.pop("MAFUTANI_DEV_ACCOUNT_TIERS", None)
 
     def test_external_password_never_exposed(self):
-        self.assertIsNone(self.da.password_for("real@gmail.com"),
-                          "external accounts must have no known password")
+        os.environ["MAFUTANI_ALLOW_DEV_ACCOUNTS"] = "1"
+        os.environ["MAFUTANI_DEV_ACCOUNT_PASSWORD"] = "p"
+        try:
+            self.assertIsNone(self.da.password_for("real@gmail.com"),
+                              "external accounts must have no known password")
+        finally:
+            os.environ.pop("MAFUTANI_ALLOW_DEV_ACCOUNTS", None)
+            os.environ.pop("MAFUTANI_DEV_ACCOUNT_PASSWORD", None)
 
     def test_ledger_marks_external_accounts(self):
         conn, path = fresh_db()
+        os.environ["MAFUTANI_ALLOW_DEV_ACCOUNTS"] = "1"
+        os.environ["MAFUTANI_DEV_ACCOUNT_PASSWORD"] = "operator-chosen-1"
         try:
             add_user(conn, "admin@local", "Admin")
             add_user(conn, "real@gmail.com", "Free")
             text = "\n".join(self.da.format_ledger(conn))
             self.assertIn("admin@local", text)
-            self.assertIn("donttrytoplaythefoolwithmeniggesh", text)
+            self.assertIn("operator-chosen-1", text)
             self.assertIn("real@gmail.com", text)
             self.assertIn("not managed", text)
             self.assertNotIn("real@gmail.com:1234", text)
         finally:
+            os.environ.pop("MAFUTANI_ALLOW_DEV_ACCOUNTS", None)
+            os.environ.pop("MAFUTANI_DEV_ACCOUNT_PASSWORD", None)
             conn.close()
             os.unlink(path)
 
@@ -434,16 +479,25 @@ class TestDevAccounts(unittest.TestCase):
         self.assertIn("unavailable", lines[0])
 
     def test_print_accounts_gate(self):
+        # Ledger printing is OFF unless the operator opts the whole
+        # dev-account system in: a stock deployment never prints.
+        os.environ.pop("MAFUTANI_ALLOW_DEV_ACCOUNTS", None)
         os.environ.pop("PRINT_ACCOUNTS", None)
         os.environ.pop("APP_ENV", None)
-        self.assertTrue(self.da.ledger_enabled())
-        os.environ["PRINT_ACCOUNTS"] = "0"
-        self.assertFalse(self.da.ledger_enabled())
-        os.environ.pop("PRINT_ACCOUNTS")
-        os.environ["APP_ENV"] = "production"
         self.assertFalse(self.da.ledger_enabled(),
-                         "must not print credentials in production")
-        os.environ.pop("APP_ENV")
+                         "no ledger without explicit dev-account opt-in")
+        os.environ["MAFUTANI_ALLOW_DEV_ACCOUNTS"] = "1"
+        try:
+            self.assertTrue(self.da.ledger_enabled())
+            os.environ["PRINT_ACCOUNTS"] = "0"
+            self.assertFalse(self.da.ledger_enabled())
+            os.environ.pop("PRINT_ACCOUNTS")
+            os.environ["APP_ENV"] = "production"
+            self.assertFalse(self.da.ledger_enabled(),
+                             "must not print credentials in production")
+            os.environ.pop("APP_ENV")
+        finally:
+            os.environ.pop("MAFUTANI_ALLOW_DEV_ACCOUNTS", None)
 
 
 if __name__ == "__main__":

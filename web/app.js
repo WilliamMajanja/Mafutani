@@ -4,6 +4,32 @@
   var csrfToken = null;
   var state = { me: null, quotes: {}, sse: null };
 
+  // No instrument name is hardcoded anywhere in the UI. The default is
+  // the operator's last-used symbol, else the most liquid instrument in
+  // the live quote feed, else empty — and an empty default makes the
+  // page ask instead of guessing.
+  function defaultSymbol() {
+    var last = null;
+    try { last = localStorage.getItem("mafutani_last_symbol"); } catch (e) {}
+    if (last) return last;
+    var qs = state.quotes || {};
+    var best = "", bestVol = -1;
+    Object.keys(qs).forEach(function (s) {
+      var q = qs[s] || {};
+      var v = q.volume || 0;
+      if (v > bestVol) { bestVol = v; best = s; }
+    });
+    return best;
+  }
+
+  function rememberSymbol(sym) {
+    if (!sym) return;
+    try {
+      localStorage.setItem("mafutani_last_symbol",
+                           String(sym).trim().toUpperCase());
+    } catch (e) {}
+  }
+
   function applyTheme(name) {
     if (!name || name === "terminal") {
       document.documentElement.removeAttribute("data-theme");
@@ -166,7 +192,11 @@
   function tickBadge(q) {
     var last = q.last != null ? q.last : q.ask;
     var cls = flashSym(q.symbol, last);
-    return "<span class='badge " + cls + "'>" + esc(q.symbol) + " " + num(last) + "</span>";
+    // Honest provenance: synthetic/simulated quotes are marked inline
+    // so a simulated tape can never be mistaken for a market one.
+    var sim = (q.source === "synthetic" || q.venue === "sim")
+      ? " <span class='sim-mark' title='synthetic/simulated'>·sim</span>" : "";
+    return "<span class='badge " + cls + "'>" + esc(q.symbol) + " " + num(last) + sim + "</span>";
   }
   function startSSE(onTick) {
     stopSSE();
@@ -1587,7 +1617,36 @@
 
   function pageChart(sym) {
     hideLogin();
-    sym = sym || "BTCUSD";
+    sym = (sym || defaultSymbol() || "").trim().toUpperCase();
+    rememberSymbol(sym);
+    if (!sym) {
+      // No default instrument exists yet (fresh device, no quote feed):
+      // ask for one. Nothing here hardcodes a symbol.
+      view().innerHTML = "<h2>Chart</h2>" +
+        "<p class='kpi-l'>Choose an instrument (no hardcoded default):</p>" +
+        "<div class='row'><input id='chart-sym-pick' list='chart-sym-list' " +
+        "autocomplete='off' spellcheck='false' placeholder='SYMBOL' size='12'>" +
+        "<datalist id='chart-sym-list'></datalist>" +
+        "<button type='button' id='chart-sym-go' class='primary'>Open chart</button></div>";
+      api("GET", "/api/symbols").then(function (r) {
+        var dl = document.getElementById("chart-sym-list");
+        if (!dl) return;
+        dl.innerHTML = ((r && (r.symbols || r.items)) || []).map(function (s) {
+          var sym2 = typeof s === "string" ? s : (s.symbol || s.name);
+          return sym2 ? "<option value='" + esc(sym2) + "'></option>" : "";
+        }).join("");
+      }).catch(function () {});
+      var go = function () {
+        var v = (document.getElementById("chart-sym-pick") || {}).value;
+        var s = (v || "").trim().toUpperCase();
+        if (s) location.hash = "#/chart/" + encodeURIComponent(s);
+      };
+      var b = document.getElementById("chart-sym-go");
+      if (b) b.onclick = go;
+      var inp = document.getElementById("chart-sym-pick");
+      if (inp) inp.onkeydown = function (e) { if (e.key === "Enter") go(); };
+      return;
+    }
     view().innerHTML = "<h2>Chart " + esc(sym) + "</h2><div id='ticker'></div>" +
       "<div id='qp' class='quote-grid'></div>" +
       "<div id='cstats' class='kpi-l'>loading…</div>" +
@@ -1842,7 +1901,7 @@
 
   function pageScalpLab() {
     hideLogin();
-    var lastSymbol = "BTCUSD";
+    var lastSymbol = defaultSymbol();
 
     // The preview and backtest endpoints both key off a symbol. Without
     // one in the request every button returned "strategy and symbol
@@ -2100,8 +2159,9 @@
       .catch(function () { /* autocomplete is optional */ });
   }
 
-  // The instrument Scalp Live opens on when no deep link names one.
-  var DEFAULT_TICKET_SYMBOL = "BTCUSD";
+  // The instrument Scalp Live opens on when no deep link names one is
+  // the operator's last-used symbol, else the most liquid instrument in
+  // the live quote feed (defaultSymbol()). No symbol name is hardcoded.
 
   // pageScalpLive(symbol, side)
   //
@@ -2116,10 +2176,9 @@
     var armedSide = (presetSide === "buy" || presetSide === "sell")
       ? presetSide : null;
     var preset = (presetSymbol || "").trim().toUpperCase();
-    // Scalp Live opens on BTCUSD unless a deep link named an instrument.
-    // The ticket is useless on an empty symbol: the chart has nothing to
-    // draw and the notional estimate cannot be formed.
-    if (!preset) preset = DEFAULT_TICKET_SYMBOL;
+    // No deep link: open on the dynamic default, never a hardcoded name.
+    if (!preset) preset = defaultSymbol();
+    rememberSymbol(preset);
     // A trading ticket needs the market and the book in front of the
     // operator: what it costs right now, what they already hold, and
     // what a click will actually do. The previous ticket sent the
@@ -2130,7 +2189,7 @@
       "<div id='ticker'></div>" +
       "<div class='lab-bar card'>" +
       "<label>Symbol " +
-      "<input id='t-sym' list='t-sym-list' value='" + esc(preset || "BTCUSD") + "'" +
+      "<input id='t-sym' list='t-sym-list' value='" + esc(preset) + "'" +
       " autocomplete='off' spellcheck='false' size='10'>" +
       "<datalist id='t-sym-list'></datalist></label>" +
       "<span id='t-price' class='lab-quote' aria-live='polite'>—</span>" +
@@ -2807,20 +2866,34 @@
   function pageBacktests() {
     hideLogin();
     view().innerHTML = "<h2>Backtests</h2><div class='card'><h3>Run</h3><div class='row'>" +
-      "<select id='b-strat'>" +
-      "<option value='ema_trend'>ema_trend</option>" +
-      "<option value='ema_trend_cot'>EMA Trend + COT crowding gate</option>" +
-      "<option value='vwap_pullback'>VWAP Pullback</option>" +
-      "<option value='vwap_bands'>VWAP Band (session, sigma)</option>" +
-      "<option value='manual'>Manual</option>" +
-      "<option value='orb_breakout'>Opening Range Breakout</option>" +
-      "<option value='rsi_fade'>RSI Fade</option>" +
-      "<option value='dual_ema'>Dual EMA Cross</option>" +
-      "<option value='mean_reversion'>Mean Reversion</option>" +
-      "</select>" +
-      "<label>Symbol <input id='b-sym' value='BTCUSD'></label>" +
+      // Strategy list is rendered from GET /api/strategies (the engine's
+      // canonical catalogue), never from a hardcoded copy.
+      "<select id='b-strat'><option value=''>loading strategies…</option></select>" +
+      "<label>Symbol <input id='b-sym' list='b-sym-list' autocomplete='off' spellcheck='false' value='" + esc(defaultSymbol()) + "'></label>" +
+      "<datalist id='b-sym-list'></datalist>" +
       "<button id='b-go' type='button'>Run backtest</button></div><div id='b-out'></div></div>" +
       "<h3>Results</h3><div id='b-list'></div><canvas class='chart' id='b-cv'></canvas>";
+    api("GET", "/api/strategies").then(function (r) {
+      var sel = document.getElementById("b-strat");
+      var items = ((r && (r.strategies || r.items)) || []);
+      if (!sel) return;
+      sel.innerHTML = items.map(function (s) {
+        var name = s.name || "";
+        var label = s.display_name || name;
+        return "<option value='" + esc(name) + "'>" + esc(label) + "</option>";
+      }).join("") || "<option value=''>no strategies</option>";
+    }).catch(function () {
+      var sel = document.getElementById("b-strat");
+      if (sel) sel.innerHTML = "<option value=''>strategies unavailable</option>";
+    });
+    api("GET", "/api/symbols").then(function (r) {
+      var dl = document.getElementById("b-sym-list");
+      if (!dl) return;
+      dl.innerHTML = ((r && (r.symbols || r.items)) || []).map(function (s) {
+        var sym = typeof s === "string" ? s : (s.symbol || s.name);
+        return sym ? "<option value='" + esc(sym) + "'></option>" : "";
+      }).join("");
+    }).catch(function () {});
     document.getElementById("b-go").onclick = function () {
       var out = document.getElementById("b-out");
       out.textContent = "running…";
@@ -3243,7 +3316,7 @@
           commHtml +
           "<h3>Cash &amp; M-Pesa</h3><div class='grid2'>" +
           "<div class='card'><h3>Deposit via M-Pesa C2C</h3>" +
-          "<p class='kpi-l'>Send to <b>" + esc(cashCfg.number || "+254713270444") + "</b> (" + esc(cashCfg.name || "Mafutani") + "), then submit the transaction code. An admin confirms receipt before cash is credited.</p>" +
+          "<p class='kpi-l'>Send to <b>" + (cashCfg.number ? esc(cashCfg.number) : "<i>not configured</i>") + "</b> (" + esc(cashCfg.name || "Mafutani") + "), then submit the transaction code. An admin confirms receipt before cash is credited.</p>" +
           "<div class='row'><label>Amount (KES) <input id='cash-amt' type='number' min='1' step='any'></label>" +
           "<label>M-Pesa code <input id='cash-ref' placeholder='e.g. SFE4X8K2LM'></label>" +
           "<button type='button' class='primary' id='cash-submit'>Submit deposit</button></div>" +
@@ -3338,20 +3411,22 @@
 
   function pageJournal() {
     hideLogin();
-    var knownSymbols = ["AAPL","MSFT","NVDA","AMZN","GOOGL","META","TSLA","JPM","BTCUSD","ETHUSD","SOLUSD","XRPUSD","EURUSD","GBPUSD","USDJPY","XAUUSD","XAGUSD","WTI","BRENT","NATGAS","COPPER","CORN","WHEAT","COCOA","COFFEE","SUGAR","COTTON"];
-    var knownStrategies = ["ema_trend","ema_trend_cot","vwap_pullback","vwap_bands","manual","orb_breakout","rsi_fade","dual_ema","mean_reversion","book_imbalance","news_momentum"];
+    // No hardcoded instrument or strategy names: the pickers start from
+    // the live quote feed and are completed from the canonical
+    // /api/symbols and /api/strategies catalogues.
+    var liveSymbols = Object.keys(state.quotes || {}).sort();
     view().innerHTML = "<h2>Journal</h2>" +
       "<div class='row spb'><div class='row'>" +
       "<label>Kind <select id='j-kind'><option value=''>all</option></select></label>" +
-      "<label>Symbol <input id='j-filter-sym' placeholder='AAPL' size='8'></label>" +
+      "<label>Symbol <input id='j-filter-sym' placeholder='any' size='8'></label>" +
       "<label>Search <input id='j-q' placeholder='note or strategy'></label>" +
       "<button type='button' id='j-refresh'>Refresh</button>" +
       "<button type='button' id='j-export'>Export CSV</button>" +
       "</div><a class='btn' href='#/admin'>Admin ledger</a></div>" +
       "<div class='cards' id='j-kpis'></div>" +
       "<div class='card'><h3>New note</h3><div class='row'>" +
-      "<select id='j-sym'>" + knownSymbols.map(function (x) { return "<option>" + x + "</option>"; }).join("") + "</select>" +
-      "<select id='j-strat'>" + knownStrategies.map(function (x) { return "<option>" + x + "</option>"; }).join("") + "</select>" +
+      "<select id='j-sym'>" + liveSymbols.map(function (x) { return "<option>" + esc(x) + "</option>"; }).join("") + "</select>" +
+      "<select id='j-strat'></select>" +
       "<input id='j-note' placeholder='note' size='40'>" +
       "<button type='button' id='j-save'>Save note</button></div><div id='j-out' class='kpi-l'></div></div>" +
       "<h3>Entries</h3><div id='j-list'>loading…</div>";
@@ -3397,6 +3472,34 @@
     document.getElementById("j-kind").onchange = load;
     document.getElementById("j-filter-sym").onchange = load;
     document.getElementById("j-q").onchange = load;
+    // Complete the symbol and strategy pickers from the canonical
+    // catalogues (no hardcoded lists; live quotes seed the symbols).
+    api("GET", "/api/symbols").then(function (r) {
+      var sel = document.getElementById("j-sym");
+      if (!sel) return;
+      var have = {};
+      Array.prototype.forEach.call(sel.options, function (o) { have[o.value] = true; });
+      ((r && (r.symbols || r.items)) || []).forEach(function (s) {
+        var sym = typeof s === "string" ? s : (s.symbol || s.name);
+        if (sym && !have[sym]) {
+          var o = document.createElement("option");
+          o.value = sym; o.textContent = sym;
+          sel.appendChild(o);
+          have[sym] = true;
+        }
+      });
+    }).catch(function () {});
+    api("GET", "/api/strategies").then(function (r) {
+      var sel = document.getElementById("j-strat");
+      if (!sel) return;
+      ((r && (r.strategies || r.items)) || []).forEach(function (s) {
+        if (!s.name) return;
+        var o = document.createElement("option");
+        o.value = s.name;
+        o.textContent = s.display_name || s.name;
+        sel.appendChild(o);
+      });
+    }).catch(function () {});
     document.getElementById("j-export").onclick = function () {
       var header = "ts,kind,symbol,strategy,status,note,ref_id\n";
       var body = lastEntries.map(function (e) {

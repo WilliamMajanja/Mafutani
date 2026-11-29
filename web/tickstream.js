@@ -195,8 +195,9 @@ window.TickStream = (function () {
     // No local edge daemon (hosted/Netlify build, or daemon down): the
     // app's existing /api/quotes polling continues to drive the tape.
     setStatus({ mode: "DEGRADED", transport: null, ticksPerSec: null });
-    // Retry the upgrade path occasionally, quietly.
-    setTimeout(function () { if (status.mode === "DEGRADED") connectWS(); }, 30000);
+    // Retry the upgrade path on a fast cadence: an edge restart should
+    // self-heal in seconds, not minutes.
+    setTimeout(function () { if (status.mode === "DEGRADED") connectWS(); }, 5000);
   }
 
   function init(listener) {

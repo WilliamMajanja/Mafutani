@@ -505,12 +505,13 @@ class ClusterRegistry:
     def credit(self):
         """Capture credit per member: sum(weight) of their verified
         shares, plus per-class totals. This is what block-reward
-        attribution is computed from."""
+        attribution is computed from. Capped so the status payload
+        stays bounded as the share ledger grows."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT member_id, SUM(weight) AS credit, COUNT(*) AS n"
                 " FROM shares GROUP BY member_id ORDER BY credit DESC"
-                ).fetchall()
+                " LIMIT 200").fetchall()
             by_class = self._conn.execute(
                 "SELECT m.device_class, SUM(s.weight) AS credit,"
                 " COUNT(*) AS n FROM shares s"

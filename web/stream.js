@@ -51,9 +51,13 @@ window.MafutaniStream = (function () {
     var last = q.last != null ? q.last : q.ask;
     var spread = (q.bid > 0 && q.ask > 0 && last > 0)
       ? ((q.ask - q.bid) / last * 10000) : null;
+    // Provenance: synthetic/simulated quotes carry a visible marker so a
+    // fake tape can never masquerade as market data on this page.
+    var sim = (q.source === "synthetic" || q.venue === "sim")
+      ? " <span class='sim-mark' title='synthetic/simulated'>·sim</span>" : "";
     return "<div class='stream-sym' data-sym='" + esc(sym) + "'>" +
       "<div class='stream-sym-head'><b>" + esc(sym) + "</b>" +
-      "<span class='stream-last " + dir + "'>" + num(last) + "</span></div>" +
+      "<span class='stream-last " + dir + "'>" + num(last) + sim + "</span></div>" +
       "<div class='stream-sym-sub'>" +
       "bid <b>" + num(q.bid) + "</b> · ask <b>" + num(q.ask) + "</b>" +
       (spread != null ? " · <span class='stream-spread'>" + spread.toFixed(1) + " bps</span>" : "") +
@@ -168,6 +172,7 @@ window.MafutaniStream = (function () {
       ".stream-sym-head{display:flex;justify-content:space-between;align-items:baseline}" +
       ".stream-sym-head b{color:#c8d4cf}.stream-last{font-weight:700}" +
       ".stream-last.up{color:#2bffa3}.stream-last.down{color:#ff5470}" +
+      ".sim-mark{color:#ffb020;font-size:10px;font-weight:400}" +
       ".stream-sym-sub{font-size:11px;color:#7d93a1;margin:2px 0 4px}" +
       ".stream-sym-sub b{color:#aab8c0}" +
       ".stream-spread{color:#ffb020}" +

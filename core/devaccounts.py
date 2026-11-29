@@ -7,28 +7,34 @@ Scope and safety
 ----------------
 * Only `@local` accounts are managed. External accounts (e.g. gmail) are
   listed in the ledger but their passwords are NEVER shown or reset.
-* Every managed account is forced to a deterministic, documented password
-  on each seed run, so the dev environment always has working logins.
-* This is development-only material. `boot()` refuses to print unless the
-  app is explicitly running in dev mode (see `ledger_enabled`), and it can
-  be turned off with `PRINT_ACCOUNTS=0`.
+* The entire managed-account system is OFF unless the operator enables
+  it explicitly (`MAFUTANI_ALLOW_DEV_ACCOUNTS=1`). A stock deployment
+  has no known credentials: nothing is seeded and nothing is printed.
+* When enabled, every managed account uses ONE operator-chosen password
+  from `MAFUTANI_DEV_ACCOUNT_PASSWORD` (no default): no password literal
+  exists in this repository. Without it, managed accounts are refused.
+* `boot()` additionally refuses to print unless dev mode
+  (`ledger_enabled`), and `PRINT_ACCOUNTS=0` turns printing off.
 """
 
 import os
 
-# (email, password, tier) — canonical dev accounts.
-TEST_USERS = [
-    ("admin@local", "donttrytoplaythefoolwithmeniggesh", "Admin"),
-    ("demo@local", "demo1234", "Pro"),
-    ("prouser@local", "propass123!", "Pro"),
-    ("institutional@local", "institutepass123!", "Institutional"),
-    ("testuser1@local", "testpass123!", "Free"),
-    ("testuser2@local", "testpass123!", "Free"),
-]
-
 LOCAL_SUFFIX = "@local"
 # SQL LIKE pattern matching every managed account.
 LOCAL_PATTERN = "%" + LOCAL_SUFFIX
+
+
+def dev_accounts_allowed():
+    """Managed dev accounts are OFF unless the operator opts in."""
+    return os.environ.get("MAFUTANI_ALLOW_DEV_ACCOUNTS", "0") == "1"
+
+
+def dev_password():
+    """The operator-chosen password for every managed account.
+
+    Empty unless configured: managed accounts are unusable (refused)
+    without it, so no known credential ever exists by default."""
+    return os.environ.get("MAFUTANI_DEV_ACCOUNT_PASSWORD", "")
 
 
 def is_managed(email):
@@ -36,41 +42,44 @@ def is_managed(email):
     return str(email or "").strip().lower().endswith(LOCAL_SUFFIX)
 
 
-def local_dev_password(email):
-    """Deterministic password for any other *.local account.
-
-    Lets the operator log in as any locally-created account without
-    knowing what it was signed up with.
-    """
-    return "dev-" + str(email or "").split("@")[0]
-
-
 def password_for(email):
-    """The password currently expected for `email`, or None if untouched."""
-    e = str(email or "").strip().lower()
-    if not is_managed(e):
+    """The password currently expected for `email`, or None if untouched.
+
+    Returns None whenever the dev-account system is disabled or no
+    operator password is configured -- a known credential must never be
+    derivable from code alone."""
+    if not dev_accounts_allowed() or not dev_password():
         return None
-    for addr, pw, _tier in TEST_USERS:
-        if addr == e:
-            return pw
-    return local_dev_password(e)
+    if not is_managed(email):
+        return None
+    return dev_password()
 
 
 def tier_for(email):
-    """Configured tier for a canonical test account, else None."""
-    e = str(email or "").strip().lower()
-    for addr, _pw, tier in TEST_USERS:
-        if addr == e:
-            return tier
-    return None
+    """Configured tier for a managed account, else None.
+
+    Tier assignments are operator policy: an env list of
+    `email=tier` pairs (`MAFUTANI_DEV_ACCOUNT_TIERS`), defaulting to
+    Free. No tier is hardcoded for any account."""
+    if not dev_accounts_allowed() or not is_managed(email):
+        return None
+    raw = os.environ.get("MAFUTANI_DEV_ACCOUNT_TIERS", "")
+    for pair in raw.split(","):
+        pair = pair.strip()
+        if "=" in pair:
+            addr, tier = pair.split("=", 1)
+            if addr.strip().lower() == str(email).strip().lower():
+                return tier.strip() or "Free"
+    return "Free"
 
 
 def ledger_enabled():
     """Whether printing credentials to stdout is permitted.
 
     Enabled by default for local dev, disabled in production and whenever
-    `PRINT_ACCOUNTS=0`.
-    """
+    `PRINT_ACCOUNTS=0`."""
+    if not dev_accounts_allowed():
+        return False
     flag = os.environ.get("PRINT_ACCOUNTS")
     if flag is not None:
         return flag.strip().lower() not in ("0", "false", "no", "off")
@@ -82,8 +91,7 @@ def format_ledger(conn):
     """Return the account/password table as a list of lines.
 
     Never raises: returns a single explanatory line on failure so a boot
-    log can't be taken down by this cosmetic feature.
-    """
+    log can't be taken down by this cosmetic feature."""
     try:
         rows = conn.execute(
             "SELECT id, email, tier, disabled, totp_enabled FROM users"
@@ -96,7 +104,7 @@ def format_ledger(conn):
     for r in rows:
         em = r["email"]
         if is_managed(em):
-            pw = password_for(em)
+            pw = password_for(em) or "(dev accounts disabled)"
         else:
             pw = "(external - not managed)"
         lines.append("  {:<4} {:<30} {:<14} {:<7} {:<5} {}".format(

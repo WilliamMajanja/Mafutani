@@ -2726,10 +2726,27 @@ class Router:
         row *including* a 200-element closes array per symbol -- 208KB and
         ~2.7s for 39 symbols, of which the browser used none. This is the
         same information for a fraction of the cost.
+
+        Provenance gate: when this node runs a REAL tick source (not the
+        simulator), symbols whose only book is synthetic are excluded
+        unless the operator explicitly opts in with
+        MAFUTANI_ALLOW_SYNTHETIC_QUOTES=1. A simulated price must never
+        masquerade as market data in user-facing operation.
         """
         user, _s = self._require_user(conn, h)
         if user is None:
             return True
+        live_only = False
+        try:
+            from ticks.engine import engine_enabled
+            if engine_enabled():
+                src = os.environ.get("MAFUTANI_TICKS_SOURCE",
+                                     "sim").strip().lower()
+                live_only = src not in ("", "sim", "simulator") and \
+                    os.environ.get("MAFUTANI_ALLOW_SYNTHETIC_QUOTES",
+                                   "0") != "1"
+        except Exception:
+            live_only = False
         try:
             syms = conn.execute(
                 "SELECT symbol, name, asset_type, exchange FROM symbols"
@@ -2737,6 +2754,7 @@ class Router:
         except Exception as e:
             return _err(h, "symbols failed: {}".format(e), 500)
         out = []
+        excluded = 0
         for r in syms:
             d = _row_to_dict(r)
             sym = str(d.get("symbol") or "").upper()
@@ -2754,6 +2772,10 @@ class Router:
                 q = None
             if q is not None:
                 qd = _row_to_dict(q)
+                source = str(qd.get("source") or "").strip().lower()
+                if live_only and source in ("", "synthetic", "sim"):
+                    excluded += 1
+                    continue
                 item["last"] = qd.get("last")
                 item["bid"] = qd.get("bid")
                 item["ask"] = qd.get("ask")
@@ -2790,7 +2812,9 @@ class Router:
             except Exception:
                 pass
             out.append(item)
-        return _send_json(h, {"quotes": out, "count": len(out)})
+        return _send_json(h, {"quotes": out, "count": len(out),
+                              "live_only": live_only,
+                              "synthetic_excluded": excluded})
 
     def _quote(self, conn, h, qs):
         """Latest stored quote for one symbol.
@@ -5467,9 +5491,68 @@ class Router:
                               "live_trading_enabled": live_enabled,
                               "tier": ud.get("tier", ""),
                               "default_broker": "paper",
+                              "commcoin": self._commcoin_block(ud),
                               "summary": {"unrealized_pnl": round(total_unreal, 2),
                                           "realized_pnl": round(total_real, 2),
                                           "total_pnl": round(total_unreal + total_real, 2)}})
+
+    def _commcoin_block(self, ud):
+        """The portfolio's CommCoin wallet summary, mirroring the hosted
+        TS implementation: available + balance + reference/market price +
+        an honest reason when the chain is unreachable. Every node serves
+        its own chain, so this works on the edge exactly as it does on
+        the hosted backend."""
+        mft = {"available": False, "balance_mft": None,
+               "reference_value_usd": None, "market_price_usd": None,
+               "value_usd": None, "note": "", "coin_symbol": "MFT",
+               "reason": ""}
+        try:
+            c = self._mft_chain()
+            try:
+                info = c.chain_info() or {}
+                balance = None
+                path = self._mft_wallet_path(ud.get("id"))
+                if os.path.isfile(path):
+                    try:
+                        from chain.wallet import Wallet
+                        winfo = Wallet(path).load().info(c) or {}
+                        if winfo.get("exists"):
+                            try:
+                                balance = float(winfo.get("balance_mft") or 0)
+                            except (TypeError, ValueError):
+                                balance = None
+                    except Exception:
+                        balance = None
+                price = 0.0
+                try:
+                    price = float(os.environ.get("MAFUTANI_MFT_USD_PRICE")
+                                  or "0")
+                except (TypeError, ValueError):
+                    price = 0.0
+                ref = info.get("reference_value_usd")
+                try:
+                    ref = float(ref) if ref is not None else None
+                except (TypeError, ValueError):
+                    ref = None
+                mft["available"] = True
+                mft["balance_mft"] = (balance if balance is not None
+                                      else 0.0)
+                mft["reference_value_usd"] = ref
+                mft["market_price_usd"] = price if price > 0 else None
+                mft["value_usd"] = (round(balance * price, 2)
+                                    if (price > 0 and balance is not None)
+                                    else None)
+                mft["note"] = (
+                    "operator-set MFT/USD price; not a market guarantee"
+                    if price > 0 else
+                    "no MFT/USD market price configured; reference "
+                    "metadata is not included in equity")
+                mft["coin_symbol"] = info.get("coin_symbol") or "MFT"
+            finally:
+                c.close()
+        except Exception as e:
+            mft["reason"] = "CommCoin service unreachable: {}".format(e)
+        return mft
 
     # -- risk ------------------------------------------------------------
     def _risk_get(self, conn, h):
