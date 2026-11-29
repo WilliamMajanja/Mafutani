@@ -118,9 +118,13 @@ Both units run `Restart=on-failure` and are enabled for boot: a node is
 offline truthfully; the hosted chart shows nothing rather than stale
 or synthetic data when the edge is down).
 
-### Network changes (happened 2026-11-29)
+### Network changes (happened 2026-11-29, twice)
 A router change moved pinet-alpha from wired `172.19.74.0/24` to WiFi
 `192.168.8.0/24`; the Pi stayed on the old LAN and dropped off the
-tailnet for ~15 min. Recovery checklist: check `ip addr` / `nmcli dev
-status` on the node, confirm `tailscale status` shows the node, and
-remember tailscaled reconnects automatically once networking is back.
+tailnet for ~15 min, then came back on a third subnet (`10.20.237.x`).
+Lesson: **always address the Pi by its tailnet identity**
+(`administrator@mafutani-pi5`, or the `100.x` tailnet IP from
+`tailscale status`) — never a LAN address, which changes with the
+router. Recovery checklist: `ip addr` / `nmcli dev status` on the node,
+confirm `tailscale status` shows it, and remember tailscaled
+reconnects automatically once networking is back.
