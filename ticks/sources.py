@@ -33,6 +33,11 @@ DEFAULT_BATCH = 256
 # Wall-clock budget for one source read cycle. Batching must not turn
 # into latency: ticks are published within ~this window of ingest.
 BATCH_WINDOW_S = 0.1
+# Liveness watchdog: a venue socket can stay TCP-"connected" while going
+# silent (subscription dropped server-side, missed pong, half-open link).
+# If no tick arrives for this long, force a reconnect + resubscribe rather
+# than reporting LIVE forever on a frozen feed.
+STALL_S = 30.0
 
 
 class SimSource:
@@ -119,6 +124,8 @@ class WebSocketSource:
         self._ws = None
         self.reconnects = 0
         self.dropped_ticks = 0
+        self._last_data = time.monotonic()
+        self.stalls = 0
 
     def _connect(self):
         from .wsproto import WebSocketClient, WSProtocolError
@@ -128,6 +135,7 @@ class WebSocketSource:
         for msg in self.subscribe_messages:
             ws.send(json.dumps(msg))
         self._ws = ws
+        self._last_data = time.monotonic()
 
     def next_batch(self, max_ticks=DEFAULT_BATCH):
         from .wsproto import WSClosed, WSProtocolError
@@ -135,6 +143,24 @@ class WebSocketSource:
         backoff = self.backoff_base
         with self._lock:
             if self._ws is None:
+                try:
+                    self._connect()
+                except Exception:
+                    self._ws = None
+                    time.sleep(min(backoff, self.backoff_cap))
+                    return out
+            # Liveness watchdog: a TCP-connected but silent socket is a
+            # frozen feed. Force a reconnect + resubscribe after STALL_S
+            # without data, so the stream self-heals instead of reporting
+            # LIVE forever on stale ticks.
+            elif time.monotonic() - self._last_data > STALL_S:
+                try:
+                    self._ws.close()
+                except Exception:
+                    pass
+                self._ws = None
+                self.stalls += 1
+                self.reconnects += 1
                 try:
                     self._connect()
                 except Exception:
@@ -174,6 +200,7 @@ class WebSocketSource:
                 try:
                     out.append(normalize(raw, venue=raw.get("venue")
                                          or self.name))
+                    self._last_data = time.monotonic()
                 except Exception:
                     self.dropped_ticks += 1
         return out
@@ -190,6 +217,8 @@ class WebSocketSource:
     def status(self):
         return {"source": self.name, "url": self.url,
                 "reconnects": self.reconnects,
+                "stalls": self.stalls,
+                "last_data_age_s": round(time.monotonic() - self._last_data, 1),
                 "dropped_ticks": self.dropped_ticks,
                 "connected": self._ws is not None}
 

@@ -319,7 +319,10 @@ class TestChartContextServesBothResolutions(unittest.TestCase):
     def test_no_data_response_has_the_same_shape(self):
         """Otherwise a client reading regime.basis raises KeyError on
         exactly the symbols nobody tested."""
-        d = self._get(symbol="BTCUSD", tf="1d", limit=100)
+        # A symbol with no data anywhere (the live node now has real
+        # tick-derived candles for its live pairs, so BTCUSD is not a
+        # no-data symbol anymore).
+        d = self._get(symbol="NOSUCHSYMBOL", tf="1d", limit=100)
         self.assertEqual(d["n"], 0)
         for key in ("series", "regime", "resolution", "tf", "table",
                     "basis", "cut_z", "n_threshold", "kurtosis"):
@@ -440,27 +443,30 @@ class TestFrontendNoLongerRefusesDaily(unittest.TestCase):
 
     @staticmethod
     def _extract(src, name):
-        """Pull a named `function name(...) { ... }` out by brace count."""
-        i = src.index("function %s(" % name)
-        j = src.index("{", src.index(")", i))
-        depth, k, in_str, quote = 0, j, False, ""
-        while k < len(src):
-            ch = src[k]
-            if in_str:
-                if ch == "\\":
-                    k += 2
-                    continue
-                if ch == quote:
-                    in_str = False
-            elif ch in "\"'":
-                in_str, quote = True, ch
-            elif ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    return src[i:k + 1]
-            k += 1
+        """Pull a named top-level `function name(...) { ... }` out.
+
+        Line-based, keyed on the closing brace at the SAME indent as the
+        `function` keyword. This codebase indents every top-level function
+        uniformly inside the IIFE, so the matching-indent `}` is the
+        function's end. Unlike a char-by-char brace counter, this is immune
+        to quotes inside regex character classes (esc uses /[&<>"']/g),
+        apostrophes in comments, and template literals.
+        """
+        lines = src.split("\n")
+        pat = re.compile(r"^(\s*)function %s\(" % re.escape(name))
+        start = None
+        indent = ""
+        for i, ln in enumerate(lines):
+            m = pat.match(ln)
+            if m:
+                start, indent = i, m.group(1)
+                break
+        if start is None:
+            raise AssertionError("function %s not found" % name)
+        close = indent + "}"
+        for j in range(start + 1, len(lines)):
+            if lines[j] == close:
+                return "\n".join(lines[start:j + 1])
         raise AssertionError("unbalanced braces extracting %s" % name)
 
     def test_the_1m_only_refusal_is_gone(self):

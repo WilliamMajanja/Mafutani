@@ -2448,4 +2448,13 @@ export default async (req: Request): Promise<Response> => {
 
 export const config: Config = {
   path: ["/api/*", "/stream/*"],
+  // Ergonomic per-IP ceiling: 300 req/min/IP. Normal browsing (a dozen
+  // calls per page plus the tape poll) never trips it; a runaway client
+  // still can't take the function down. Auth/mutating flows have their
+  // own stricter checks in the route handlers.
+  rateLimit: {
+    action: "rate_limit",
+    aggregateBy: "ip",
+    windowSize: 60,
+  },
 };

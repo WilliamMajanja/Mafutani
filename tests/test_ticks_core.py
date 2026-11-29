@@ -638,6 +638,37 @@ class SourcesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             coinbase_source(["AAPL"])  # no coinbase route
 
+    def test_silent_socket_triggers_watchdog_reconnect(self):
+        """A TCP-connected but silent feed must self-heal, not report LIVE
+        forever on stale ticks (the frozen-stream operational bug)."""
+        import time as _t
+        from ticks.sources import WebSocketSource, STALL_S
+
+        class SilentWS:
+            def recv(self, timeout=1.0):
+                return (None, None)  # connected, but no frames ever
+            def close(self):
+                pass
+
+        src = WebSocketSource("wss://example.invalid", lambda p: [])
+        connects = []
+
+        def fake_connect():
+            connects.append(1)
+            src._ws = SilentWS()
+            src._last_data = _t.monotonic()
+
+        src._connect = fake_connect
+        src._ws = SilentWS()
+        # Pretend the last tick arrived well beyond the stall threshold.
+        src._last_data = _t.monotonic() - (STALL_S + 5)
+        src.next_batch()
+        self.assertGreaterEqual(src.stalls, 1,
+                                "silent socket did not trigger the watchdog")
+        self.assertGreaterEqual(len(connects), 1,
+                                "watchdog did not force a reconnect")
+        self.assertEqual(src.status()["stalls"], src.stalls)
+
 
 class EngineTests(unittest.TestCase):
     def test_engine_consumes_sim_and_publishes(self):

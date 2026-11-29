@@ -109,7 +109,11 @@ window.TickStream = (function () {
   function renderStatusBar() {
     setText("sb-stream", "STREAM " + status.mode, status.mode === "LIVE" ? "ok" : (status.mode === "DEGRADED" || status.mode === "CONNECTING" ? "warn" : "bad"));
     setText("sb-tps", status.mode === "DEGRADED" ? "polling" : (status.ticksPerSec + " t/s"), "");
-    setText("sb-latency", status.latencyMs == null ? "— ms" : status.latencyMs + " ms", "");
+    setText("sb-latency", status.latencyMs == null ? "— ms" : status.latencyMs + " ms",
+      // Ergonomics: latency is colored so the operator can feel the
+      // feed at a glance -- green <50ms, amber <250ms, red above.
+      status.latencyMs == null ? "" :
+        (status.latencyMs < 50 ? "ok" : (status.latencyMs < 250 ? "warn" : "bad")));
     setText("sb-engine", "NAUTILUS " + (status.engine || "—"), "");
     setText("sb-npu", "NPU " + (status.npu || "—"), status.npu === "HAILO-10H ONLINE" ? "ok" : "");
     setText("sb-miner", "PIZERO " + (status.microblock || "—"), "");

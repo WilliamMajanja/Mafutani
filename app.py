@@ -223,31 +223,47 @@ class Handler(BaseHTTPRequestHandler):
         first: resolving a session costs a database round trip, and a
         scanner walking honeypot paths should not be able to make the
         server do one per probe.
+
+        Ergonomics: reads (GET/HEAD/OPTIONS) get a generous bucket --
+        a page load is a dozen calls plus the tape poll, and normal
+        navigation must never 429 an operator. Mutations and auth flows
+        keep the strict tier allowance. Long-lived stream handshakes
+        (WS/SSE) are not API traffic and are exempt.
         """
+        try:
+            path = urllib.parse.urlparse(self.path or "/").path or "/"
+        except Exception:
+            path = ""
+        if path in ("/ws/ticks", "/stream/ticks", "/stream/quotes"):
+            return True
+        method = (self.command or "GET").upper()
+        is_read = method in ("GET", "HEAD", "OPTIONS")
         if uid is None:
-            # Anonymous: the original flat per-IP cap, unchanged.
+            # Anonymous: flat per-IP cap (600/min reads, 60/min mutations).
             if _limiter is not None:
                 try:
-                    if not _limiter.allowed(_client_ip(self)):
+                    if not _limiter.allowed(_client_ip(self),
+                                            600 if is_read else 60):
                         return False
                 except Exception:
                     return True
             return True
-        # Authenticated: this user's tier allowance binds first, so a Free
-        # user is held to 60 rather than the anonymous 600, and an
-        # Institutional user is not clipped by a limit that was never meant
-        # to describe them.
+        # Authenticated: the tier allowance binds mutations; reads get a
+        # wider bucket (10x, floor 600/min) so a Free operator is not
+        # clipped by a limit that was meant for writes.
+        base = int(tier_rate or 60)
+        cap = max(base * 10, 600) if is_read else base
         if _auth_user_limiter is not None:
             try:
-                if not _auth_user_limiter.allowed("u:%s" % uid, tier_rate):
+                if not _auth_user_limiter.allowed("u:%s" % uid, cap):
                     return False
             except Exception:
                 pass
-        # ...but one IP running many sessions is still bounded, at 4x the
-        # account's own allowance. This is what stops per-user buckets from
+        # ...but one IP running many sessions is still bounded, at 4x
+        # whichever cap applies. This is what stops per-user buckets from
         # multiplying into an unbounded per-IP rate.
         if _auth_ip_limiter is not None:
-            backstop = tier_rate * AUTH_IP_BACKSTOP_MULTIPLE
+            backstop = cap * AUTH_IP_BACKSTOP_MULTIPLE
             try:
                 if not _auth_ip_limiter.allowed(_client_ip(self), backstop):
                     return False

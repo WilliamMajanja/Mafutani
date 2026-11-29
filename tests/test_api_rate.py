@@ -204,7 +204,7 @@ class TestTierWiring(unittest.TestCase):
         h._fake_ip = ip
         return h
 
-    def _run(self, tier, times, ip="10.0.0.1"):
+    def _run(self, tier, times, ip="10.0.0.1", method="GET"):
         """Fire `times` requests for a user on `tier`; return how many passed."""
         appmod = self.appmod
         rate = int(ENTITLEMENTS[tier]["api_rate"])
@@ -212,18 +212,25 @@ class TestTierWiring(unittest.TestCase):
         appmod._auth_ip_limiter.reset()
         allowed = 0
         for _ in range(times):
-            if self.Handler._enforce_rate(self._handler(ip), 7, rate):
+            h = self._handler(ip)
+            h.command = method
+            if self.Handler._enforce_rate(h, 7, rate):
                 allowed += 1
         return allowed
 
     def test_free_is_held_to_sixty(self):
-        """The bug this fixes: Free was getting the anonymous 600."""
+        """The tier allowance still binds MUTATIONS; reads are generous."""
         self.assertEqual(ENTITLEMENTS["Free"]["api_rate"], 60)
-        self.assertEqual(self._run("Free", 80), 60)
+        # Mutations (write/auth) are held to the tier allowance.
+        self.assertEqual(self._run("Free", 80, method="POST"), 60)
+        # Reads get a wider bucket (10x, floor 600) so navigation never
+        # 429s a logged-in operator: 80 reads all pass.
+        self.assertEqual(self._run("Free", 80), 80)
 
     def test_pro_gets_three_hundred(self):
         self.assertEqual(ENTITLEMENTS["Pro"]["api_rate"], 300)
-        self.assertEqual(self._run("Pro", 320), 300)
+        self.assertEqual(self._run("Pro", 320, method="POST"), 300)
+        self.assertEqual(self._run("Pro", 320), 320)
 
     def test_free_is_stricter_than_before(self):
         self.assertLess(ENTITLEMENTS["Free"]["api_rate"], 600)
@@ -296,9 +303,12 @@ class TestIpBackstop(unittest.TestCase):
         h.command = "GET"
         h._fake_ip = "10.0.0.9"
         rate = 60
-        backstop = rate * appmod.AUTH_IP_BACKSTOP_MULTIPLE
+        # Reads get the wider bucket (10x tier, floor 600), so the
+        # per-IP backstop is 4x that cap, not the mutation cap.
+        read_cap = max(rate * 10, 600)
+        backstop = read_cap * appmod.AUTH_IP_BACKSTOP_MULTIPLE
         allowed = 0
-        # 60 distinct users, each well within their own 60/min allowance.
+        # 60 distinct users, each well within their own allowance.
         for uid in range(60):
             for _ in range(60):
                 if self.Handler._enforce_rate(h, uid, rate):

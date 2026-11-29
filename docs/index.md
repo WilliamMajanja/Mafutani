@@ -26,6 +26,8 @@
 | [EDGE_TICK_STREAM_PLAN.md](EDGE_TICK_STREAM_PLAN.md) | Architecture, cloud-compatibility audit & purge plan |
 | [STREAMING_GUIDE.md](STREAMING_GUIDE.md) | Live tick stream operations: transports, latency, provenance, long memory, node recovery |
 | [INVESTOR_LAB.md](INVESTOR_LAB.md) | The Investor Lab on both edge devices (Pi 5 + pinet-alpha): components, access, sync, lab rules |
+| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Symptom → cause → fix: login loops, stale UI, degraded stream, empty charts, rate limits, node recovery |
+| [HARDWARE_REWARD_LADDER.md](HARDWARE_REWARD_LADDER.md) | Which machine configs lead to the highest block-reward capture weights (Pi + AI hat > Pi + SSD > hatless Pi ≫ GPU rigs) |
 | [../SECURITY.md](../SECURITY.md) | Vulnerability reporting & sensitive areas |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Contribution workflow & quality checklist |
 | [../CHANGELOG.md](../CHANGELOG.md) | Notable changes |
