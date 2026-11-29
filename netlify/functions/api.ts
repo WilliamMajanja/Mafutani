@@ -2399,11 +2399,21 @@ export default async (req: Request): Promise<Response> => {
     if (req.headers.get("x-session")) headers["X-Session"] = req.headers.get("x-session")!;
     if (req.headers.get("cookie")) headers["Cookie"] = req.headers.get("cookie")!;
     try {
-      const upstream = await fetch(target, {
-        method: req.method,
-        headers,
-        body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.text(),
-      });
+      // Fail fast when the edge hangs: a proxy with no timeout holds a
+      // Netlify function for the full 60s and the page looks frozen.
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 12000);
+      let upstream: Response;
+      try {
+        upstream = await fetch(target, {
+          method: req.method,
+          headers,
+          signal: ctrl.signal,
+          body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.text(),
+        });
+      } finally {
+        clearTimeout(timer);
+      }
       if (upstream.status >= 500) {
         return error(502, `${label} is unreachable; it will resume when the edge node is back online.`);
       }

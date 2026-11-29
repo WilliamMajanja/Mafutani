@@ -133,6 +133,21 @@ class TierTests(unittest.TestCase):
         self.assertIn(tier3, ("1m", "1h", "1d"))
         conn.close()
 
+    def test_read_range_limit_is_bounded_and_ordered(self):
+        conn = fresh_conn()
+        now = int(__import__("time").time())
+        seed_1m(conn, minute_bars("BTCUSD", now - 1000, 5, base=100.0))
+        out, tier, _ = history.read_range(conn, "BTCUSD", 1, tf="1m",
+                                          limit=3)
+        self.assertEqual(tier, "1m")
+        self.assertEqual(len(out), 3)
+        # Most recent 3 bars, oldest-first.
+        self.assertEqual([b["ts"] for b in out],
+                         [now - 1000 + 2 * 60,
+                          now - 1000 + 3 * 60,
+                          now - 1000 + 4 * 60])
+        conn.close()
+
     def test_read_range_rejects_garbage(self):
         conn = fresh_conn()
         with self.assertRaises(ValueError):

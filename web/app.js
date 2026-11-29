@@ -69,7 +69,13 @@
     } catch (e) {}
     var opts = { method: method, headers: headers, credentials: "include" };
     if (body !== undefined) opts.body = JSON.stringify(body);
+    // Hard timeout: a hung upstream must surface as an error, never a
+    // frozen page. 20s covers even the screener on a loaded edge node.
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 20000);
+    opts.signal = ctrl.signal;
     return fetch(path, opts).then(function (r) {
+      clearTimeout(timer);
       var ct = r.headers.get("Content-Type") || "";
       var parse = ct.indexOf("application/json") >= 0 ? r.json() : r.text();
       return parse.then(function (data) {
@@ -90,10 +96,14 @@
             msg += " — please log in again";
           }
           var e = new Error(msg); e.status = r.status; e.data = data;
+          clearTimeout(timer);
           throw e;
         }
         return data;
       });
+    }, function (err) {
+      clearTimeout(timer);
+      throw err;
     });
   }
 

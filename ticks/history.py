@@ -167,10 +167,21 @@ def read_range(conn, symbol, years, tf="auto", limit=None):
         raise ValueError("unknown tf %r" % (tf,))
     start = int(time.time()) - int(years * 365 * 86400)
     try:
-        rows = conn.execute(
-            "SELECT ts, open, high, low, close, volume, source"
-            " FROM {t} WHERE symbol = ? AND ts >= ? ORDER BY ts ASC"
-            .format(t=table), (symbol, start)).fetchall()
+        if limit and int(limit) > 0:
+            # Bounded read: take the most recent N bars of the window in
+            # SQL, never load a full multi-year range into memory and
+            # tail-slice it in Python.
+            rows = conn.execute(
+                "SELECT ts, open, high, low, close, volume, source"
+                " FROM {t} WHERE symbol = ? AND ts >= ?"
+                " ORDER BY ts DESC LIMIT ?".format(t=table),
+                (symbol, start, int(limit))).fetchall()
+            rows = list(reversed(rows))
+        else:
+            rows = conn.execute(
+                "SELECT ts, open, high, low, close, volume, source"
+                " FROM {t} WHERE symbol = ? AND ts >= ? ORDER BY ts ASC"
+                .format(t=table), (symbol, start)).fetchall()
     except Exception:
         return [], tf, 0
     bars = [{"ts": int(r["ts"]), "open": float(r["open"]),
@@ -178,9 +189,5 @@ def read_range(conn, symbol, years, tf="auto", limit=None):
              "close": float(r["close"]), "volume": float(r["volume"] or 0),
              "source": str(r["source"] or "")}
             for r in rows if isinstance(r, sqlite3.Row) or isinstance(r, dict)]
-    if limit and len(bars) > limit:
-        # Keep the tail (most recent) -- a long window with few points
-        # is a picture, not a book.
-        bars = bars[-limit:]
     window = (int(bars[-1]["ts"]) - int(bars[0]["ts"])) if bars else 0
     return bars, tf, window
