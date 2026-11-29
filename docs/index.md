@@ -24,6 +24,7 @@
 | [MAFUTANI_CHAIN.md](MAFUTANI_CHAIN.md) | Chain, PQC, Merkle, PiNet, cluster, compositor, off-ramp/KYC APIs |
 | [EDGE_PI5_PIZERO_RUNBOOK.md](EDGE_PI5_PIZERO_RUNBOOK.md) | Pi 5 + Hailo-10H, Pi Zero cluster, own-Tailscale onboarding, Netlify/Neon preservation |
 | [EDGE_TICK_STREAM_PLAN.md](EDGE_TICK_STREAM_PLAN.md) | Architecture, cloud-compatibility audit & purge plan |
+| [STREAMING_GUIDE.md](STREAMING_GUIDE.md) | Live tick stream operations: transports, latency, provenance, long memory, node recovery |
 | [../SECURITY.md](../SECURITY.md) | Vulnerability reporting & sensitive areas |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Contribution workflow & quality checklist |
 | [../CHANGELOG.md](../CHANGELOG.md) | Notable changes |
