@@ -2286,6 +2286,19 @@ class Router:
         got = h.headers.get("X-Mafutani-Token", "")
         return bool(got) and hmac.compare_digest(str(got), str(expected))
 
+    def _read_gate(self, conn, h):
+        """Authorize a read-only market-data handler.
+
+        True when either a user session exists or the trusted service
+        token authorizes the read (hosted proxy). Deliberately checks
+        the service token FIRST: _require_user sends its own 401 as a
+        side effect, so it must not run when the token already
+        authorizes the call."""
+        if self._is_service_read(h):
+            return True
+        user, _s = self._require_user(conn, h)
+        return user is not None
+
     def _is_service_chain(self, h):
         """True when a trusted hosting proxy calls a chain route with the
         shared service token. Scope is deliberately chain paths only."""
@@ -2771,8 +2784,7 @@ class Router:
         MAFUTANI_ALLOW_SYNTHETIC_QUOTES=1. A simulated price must never
         masquerade as market data in user-facing operation.
         """
-        user, _s = self._require_user(conn, h)
-        if user is None and not self._is_service_read(h):
+        if not self._read_gate(conn, h):
             return True
         live_only = False
         try:
@@ -3076,8 +3088,7 @@ class Router:
         tiers hold exactly what the live feed produced plus deliberate
         operator backfills from real sources.
         """
-        user, _s = self._require_user(conn, h)
-        if user is None and not self._is_service_read(h):
+        if not self._read_gate(conn, h):
             return True
         from ticks import history
         symbol = (qs.get("symbol", [""])[0] or "").strip().upper()
@@ -3120,8 +3131,7 @@ class Router:
         prediction. Requires >=1 year of daily history for the symbol;
         never padded with simulated data.
         """
-        user, _s = self._require_user(conn, h)
-        if user is None and not self._is_service_read(h):
+        if not self._read_gate(conn, h):
             return True
         from engines import longterm
         from ticks import history
@@ -3265,8 +3275,7 @@ class Router:
         """Cross-market breadth for the intelligence report: classes,
         movers, regions and coverage, computed from the same screener
         rows every other page uses (no separate data path to drift)."""
-        user, _s = self._require_user(conn, h)
-        if user is None and not self._is_service_read(h):
+        if not self._read_gate(conn, h):
             return True
         try:
             rows = self._screener_rows(conn)
@@ -3395,8 +3404,7 @@ class Router:
         """Consolidation bases (ports, airports, docks, SEZs, dry ports,
         logistics hubs). Informational context only -- not legal title,
         registry, or operating status."""
-        user, _s = self._require_user(conn, h)
-        if user is None and not self._is_service_read(h):
+        if not self._read_gate(conn, h):
             return True
         try:
             region = (qs.get("region", [""])[0] or "").strip().upper()
