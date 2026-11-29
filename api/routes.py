@@ -3069,8 +3069,13 @@ class Router:
         if tf not in ("auto", "1m", "1h", "1d"):
             return _err(h, "tf must be auto/1m/1h/1d", 400)
         try:
+            limit = int(qs.get("limit", ["0"])[0] or 0)
+        except (TypeError, ValueError):
+            limit = 0
+        try:
             bars, tier_used, window = history.read_range(
-                conn, symbol, years, tf=tf)
+                conn, symbol, years, tf=tf,
+                limit=max(0, limit) or None)
         except ValueError as e:
             return _err(h, str(e), 400)
         return _send_json(h, {

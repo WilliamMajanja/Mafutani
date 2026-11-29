@@ -4,25 +4,16 @@
   var csrfToken = null;
   var state = { me: null, quotes: {}, sse: null };
 
-  // No instrument name is hardcoded anywhere in the UI. The default is
-  // the instrument the operator explicitly chose on some page, else the
-  // most liquid instrument in the live quote feed, else empty -- and an
-  // empty default makes the page ask instead of guessing. The key is
-  // written ONLY by explicit user action (typing/selecting a symbol);
-  // pages never auto-persist their resolved default, so a rendered
-  // default can never become a de-facto hardcode.
+  // No instrument name is hardcoded anywhere in the UI, and no page
+  // auto-picks one either: a page with no explicit symbol asks for one
+  // instead of silently opening on whatever is most liquid. The only
+  // persistent default is a symbol the OPERATOR explicitly typed or
+  // selected (mafutani_chosen_symbol), which is the user's own choice,
+  // not a hardcode.
   function defaultSymbol() {
     var chosen = null;
     try { chosen = localStorage.getItem("mafutani_chosen_symbol"); } catch (e) {}
-    if (chosen) return chosen;
-    var qs = state.quotes || {};
-    var best = "", bestVol = -1;
-    Object.keys(qs).forEach(function (s) {
-      var q = qs[s] || {};
-      var v = q.volume || 0;
-      if (v > bestVol) { bestVol = v; best = s; }
-    });
-    return best;
+    return chosen || "";
   }
 
   function rememberSymbol(sym) {
@@ -1300,8 +1291,8 @@
       "<canvas class='chart' id='an-cv'></canvas>" +
       "<canvas class='rsi' id='an-rsi' style='margin-top:8px'></canvas>" +
       "<div id='an-cerr'></div>";
-    api("GET", "/api/candles?symbol=" + encodeURIComponent(sym) +
-        "&tf=1m&limit=240").then(function (d) {
+    api("GET", "/api/history?symbol=" + encodeURIComponent(sym) +
+        "&tf=1m&years=1&limit=240").then(function (d) {
       var rows = d.candles || d.rows || [];
       if (!rows.length) {
         host.innerHTML = "<p class='muted'>no stored candles for " +
@@ -1830,26 +1821,27 @@
           });
         return;
       }
-      api("GET", "/api/candles?symbol=" + encodeURIComponent(sym) +
-          "&tf=" + encodeURIComponent(tf) + "&limit=" + encodeURIComponent(lim))
+      // All chart resolutions (1m/1h/1d) read the REAL tiered long
+      // memory of the live tick stream via /api/history -- never the
+      // synthetic candle tables. On the hosted deployment this proxies
+      // to the edge node, so the chart shows exactly the bars the live
+      // feed produced (and nothing when the edge is offline).
+      var yearsByTf = { "1m": 1, "1h": 1, "1d": 5 };
+      var years = yearsByTf[tf] || 1;
+      api("GET", "/api/history?symbol=" + encodeURIComponent(sym) +
+          "&tf=" + encodeURIComponent(tf) +
+          "&years=" + encodeURIComponent(years) +
+          "&limit=" + encodeURIComponent(lim))
         .then(function (data) {
-          raw = data.candles || data.rows || [];
+          raw = data.candles || [];
           closes = raw.map(clOf); vols = raw.map(volOf);
           if (!raw.length) {
             document.getElementById("cstats").textContent =
-              "no " + tf + " candles for " + sym +
-              (tf === "1d" ? " (daily history is only loaded for symbols " +
-                "covered by scripts/fetch_yahoo.py)" : "");
+              "no " + tf + " bars for " + sym +
+              " in the live stream's long memory yet";
             render(); return;
           }
-          // Echo the resolution the API actually used. If it differs from
-          // what was asked for, the chart is showing the wrong timeframe
-          // and the operator should know that rather than infer it.
-          var used = data.tf || tf;
-          if (used !== tf) {
-            document.getElementById("cerr").innerHTML =
-              "requested " + esc(tf) + ", API served " + esc(used);
-          }
+          var used = data.tier_used || tf;
           var first = closes[0], last = closes[closes.length - 1];
           var hi = Math.max.apply(null, raw.map(function (c) { return c.h != null ? c.h : c.high; }));
           var lo = Math.min.apply(null, raw.map(function (c) { return c.l != null ? c.l : c.low; }));
@@ -2798,12 +2790,12 @@
       if (cerrEl) cerrEl.innerHTML = "";
       if (cstatsEl) cstatsEl.textContent = "loading chart…";
       var lim = (barsEl && barsEl.value) || 180;
-      api("GET", "/api/candles?symbol=" + encodeURIComponent(s) +
-          "&tf=1m&limit=" + encodeURIComponent(lim))
+      api("GET", "/api/history?symbol=" + encodeURIComponent(s) +
+          "&tf=1m&years=1&limit=" + encodeURIComponent(lim))
         .then(function (d) {
           var rows = d.candles || d.rows || [];
           if (chartSym !== symbol()) return;   // symbol changed mid-flight
-          lastTf = d.tf || "1m";
+          lastTf = d.tier_used || "1m";
           if (!rows.length) {
             raw = []; closes = [];
             if (cstatsEl) {
@@ -2953,7 +2945,7 @@
       // Strategy list is rendered from GET /api/strategies (the engine's
       // canonical catalogue), never from a hardcoded copy.
       "<select id='b-strat'><option value=''>loading strategies…</option></select>" +
-      "<label>Symbol <input id='b-sym' list='b-sym-list' autocomplete='off' spellcheck='false' value='" + esc(defaultSymbol()) + "'></label>" +
+      "<label>Symbol <input id='b-sym' list='b-sym-list' autocomplete='off' spellcheck='false' placeholder='SYMBOL' value='" + esc(defaultSymbol()) + "'></label>" +
       "<datalist id='b-sym-list'></datalist>" +
       "<button id='b-go' type='button'>Run backtest</button></div><div id='b-out'></div></div>" +
       "<h3>Results</h3><div id='b-list'></div><canvas class='chart' id='b-cv'></canvas>";
@@ -2981,11 +2973,13 @@
     document.getElementById("b-go").onclick = function () {
       var out = document.getElementById("b-out");
       var bsym = document.getElementById("b-sym");
-      rememberSymbol(bsym.value);  // explicit operator choice
+      var symVal = (bsym.value || "").trim().toUpperCase();
+      if (!symVal) { out.innerHTML = "<span class='error'>choose a symbol first (no hardcoded default)</span>"; return; }
+      rememberSymbol(symVal);  // explicit operator choice
       out.textContent = "running…";
       api("POST", "/api/backtests", {
         strategy: document.getElementById("b-strat").value,
-        symbol: bsym.value
+        symbol: symVal
       }).then(function (r) {
         var id = r.id != null ? r.id : (r.backtest && r.backtest.id);
         out.textContent = "created #" + id;
