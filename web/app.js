@@ -1614,6 +1614,13 @@
   function pageChart(sym) {
     hideLogin();
     sym = (sym || defaultSymbol() || "").trim().toUpperCase();
+    // A resolved symbol with no live data on this node (stale choice,
+    // deep link to a non-live instrument) must not produce an empty
+    // chart: fall back to the picker, which only offers real feeds.
+    var liveSyms = Object.keys(state.quotes || {});
+    if (sym && liveSyms.length && liveSyms.indexOf(sym) < 0) {
+      sym = "";
+    }
     if (!sym) {
       // No default instrument exists yet (fresh device, no quote feed):
       // ask for one. Nothing here hardcodes a symbol.
