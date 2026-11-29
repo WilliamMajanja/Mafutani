@@ -2269,6 +2269,7 @@ class Router:
     _SERVICE_READ_PATHS = (
         "/api/quotes", "/api/screener", "/api/symbols",
         "/api/universe", "/api/bases", "/api/exchanges",
+        "/api/history", "/api/inference/longterm",
         "/api/stream/status",
     )
 
@@ -2285,19 +2286,6 @@ class Router:
             return False
         got = h.headers.get("X-Mafutani-Token", "")
         return bool(got) and hmac.compare_digest(str(got), str(expected))
-
-    def _read_gate(self, conn, h):
-        """Authorize a read-only market-data handler.
-
-        True when either a user session exists or the trusted service
-        token authorizes the read (hosted proxy). Deliberately checks
-        the service token FIRST: _require_user sends its own 401 as a
-        side effect, so it must not run when the token already
-        authorizes the call."""
-        if self._is_service_read(h):
-            return True
-        user, _s = self._require_user(conn, h)
-        return user is not None
 
     def _is_service_chain(self, h):
         """True when a trusted hosting proxy calls a chain route with the
@@ -2334,16 +2322,48 @@ class Router:
             conn.rollback()
         return conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
 
-    def _require_user(self, conn, h):
+    def _identify(self, conn, h):
+        """Who is calling, WITHOUT sending any response.
+
+        Returns (kind, user, sess):
+          'user'           session-authenticated user (user row, sess)
+          'service_read'   trusted proxy token on a read-only path
+          'service_chain'  trusted proxy token on a chain path
+          'anon'           no identity
+        Nothing here writes a response, so a handler can never
+        double-respond: callers decide what an anonymous caller gets.
+        """
+        if self._is_service_read(h):
+            return "service_read", None, None
         if self._is_service_chain(h):
             user = self._service_chain_user(conn, h)
             if user is not None:
-                return user, None
+                return "service_chain", user, None
+            return "anon", None, None
         user, sess = _get_user_and_session(conn, h)
         if user is None:
-            _err(h, "unauthorized", 401)
-            return None, None
-        return user, sess
+            return "anon", None, None
+        return "user", user, sess
+
+    def _require_user(self, conn, h):
+        """Backward-compatible wrapper: (user, sess) for authenticated
+        callers; sends the 401 for anonymous ones. Prefer _identify in
+        new code."""
+        kind, user, sess = self._identify(conn, h)
+        if kind in ("user", "service_chain"):
+            return user, sess
+        _err(h, "unauthorized", 401)
+        return None, None
+
+    def _require_read(self, conn, h):
+        """Authorize a read-only market-data handler through ONE code
+        path: a session OR the trusted service token. Sends the 401
+        only for anonymous callers. Returns True when authorized."""
+        kind, _user, _sess = self._identify(conn, h)
+        if kind in ("user", "service_chain", "service_read"):
+            return True
+        _err(h, "unauthorized", 401)
+        return None
 
     def _require_csrf(self, conn, h, sess):
         if self._is_service_chain(h):
@@ -2784,7 +2804,7 @@ class Router:
         MAFUTANI_ALLOW_SYNTHETIC_QUOTES=1. A simulated price must never
         masquerade as market data in user-facing operation.
         """
-        if not self._read_gate(conn, h):
+        if not self._require_read(conn, h):
             return True
         live_only = False
         try:
@@ -3088,7 +3108,7 @@ class Router:
         tiers hold exactly what the live feed produced plus deliberate
         operator backfills from real sources.
         """
-        if not self._read_gate(conn, h):
+        if not self._require_read(conn, h):
             return True
         from ticks import history
         symbol = (qs.get("symbol", [""])[0] or "").strip().upper()
@@ -3131,7 +3151,7 @@ class Router:
         prediction. Requires >=1 year of daily history for the symbol;
         never padded with simulated data.
         """
-        if not self._read_gate(conn, h):
+        if not self._require_read(conn, h):
             return True
         from engines import longterm
         from ticks import history
@@ -3275,7 +3295,7 @@ class Router:
         """Cross-market breadth for the intelligence report: classes,
         movers, regions and coverage, computed from the same screener
         rows every other page uses (no separate data path to drift)."""
-        if not self._read_gate(conn, h):
+        if not self._require_read(conn, h):
             return True
         try:
             rows = self._screener_rows(conn)
@@ -3404,7 +3424,7 @@ class Router:
         """Consolidation bases (ports, airports, docks, SEZs, dry ports,
         logistics hubs). Informational context only -- not legal title,
         registry, or operating status."""
-        if not self._read_gate(conn, h):
+        if not self._require_read(conn, h):
             return True
         try:
             region = (qs.get("region", [""])[0] or "").strip().upper()

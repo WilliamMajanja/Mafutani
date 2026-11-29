@@ -2361,19 +2361,38 @@ router.on("GET", "/stream/quotes", async () => {
 export default async (req: Request): Promise<Response> => {
   const { pathname } = new URL(req.url);
 
-  // CommCoin/MFT lives in the Python service (chain/ + api/routes.py). The
-  // Netlify port proxies it rather than inventing a second ledger. The
-  // long-memory endpoints (/api/history, /api/inference/longterm) live
-  // beside the tick stream on the edge node and are proxied the same way,
-  // so the hosted UI and the tailnet UI serve identical data.
-  if (pathname.startsWith("/api/chain/") || pathname === "/api/offramp/mpesa" || pathname.startsWith("/api/offramp/mpesa/") || pathname === "/api/history" || pathname === "/api/inference/longterm") {
-    const base = (process.env.CHAIN_API_URL || "").replace(/\/+$/, "");
-    if (!base) {
-      return error(503, "CommCoin chain service is not configured (CHAIN_API_URL). Deploy the Python service and point CHAIN_API_URL at it.");
-    }
+  // -- Single edge-proxy policy -----------------------------------------
+  // Everything that lives on the Python edge node (chain, long memory,
+  // live market data) is forwarded in exactly ONE place, from exactly
+  // ONE list. Adding an edge endpoint means adding it to a list below --
+  // there is no third code path to forget.
+  //   * EDGE_REQUIRED: edge-only endpoints. When the edge is
+  //     unconfigured or unreachable the caller gets an honest 503/502.
+  //   * EDGE_READS: market-data reads with a local Netlify
+  //     implementation to fall back on when no edge is configured.
+  const EDGE_REQUIRED: Array<{ prefix: string; name: string }> = [
+    { prefix: "/api/chain/", name: "CommCoin chain" },
+    { prefix: "/api/offramp/mpesa", name: "M-Pesa off-ramp" },
+    { prefix: "/api/history", name: "Long-memory history" },
+    { prefix: "/api/inference/longterm", name: "Long-horizon inference" },
+  ];
+  const EDGE_READS = [
+    "/api/quotes", "/api/screener", "/api/symbols",
+    "/api/universe", "/api/bases", "/api/exchanges",
+    "/api/stream/status",
+  ];
+
+  const edgeBase = (process.env.CHAIN_API_URL || "").replace(/\/+$/, "");
+
+  const matches = (p: string) =>
+    pathname === p || pathname.startsWith(p.endsWith("/") ? p : p + "/");
+
+  const proxyToEdge = async (label: string): Promise<Response> => {
     const url = new URL(req.url);
-    const target = base + pathname + (url.search || "");
-    const headers: Record<string, string> = { "Content-Type": req.headers.get("content-type") || "application/json" };
+    const target = edgeBase + pathname + (url.search || "");
+    const headers: Record<string, string> = {
+      "Content-Type": req.headers.get("content-type") || "application/json",
+    };
     if (process.env.CHAIN_API_TOKEN) headers["X-Mafutani-Token"] = process.env.CHAIN_API_TOKEN;
     const chainUser = await currentUser(req);
     if (chainUser) headers["X-Mafutani-User"] = chainUser.email;
@@ -2385,6 +2404,9 @@ export default async (req: Request): Promise<Response> => {
         headers,
         body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.text(),
       });
+      if (upstream.status >= 500) {
+        return error(502, `${label} is unreachable; it will resume when the edge node is back online.`);
+      }
       const raw = await upstream.arrayBuffer();
       return new Response(raw, {
         status: upstream.status,
@@ -2394,52 +2416,20 @@ export default async (req: Request): Promise<Response> => {
         },
       });
     } catch (e) {
-      return error(502, `CommCoin service unreachable: ${(e as Error).message}`);
+      return error(502, `${label} unreachable: ${(e as Error).message}`);
     }
+  };
+
+  const required = EDGE_REQUIRED.find((r) => matches(r.prefix));
+  if (required) {
+    if (!edgeBase) {
+      return error(503, `${required.name} is not configured (CHAIN_API_URL). Deploy the Python service and point CHAIN_API_URL at it.`);
+    }
+    return proxyToEdge(required.name);
   }
 
-  // Read-only market data (quotes, screener, universe, bases, stream
-  // status) comes from the edge node when it is configured: the hosted
-  // UI then shows the edge's REAL books, never the synthetic rows of
-  // the hosted database. The edge accepts the shared service token for
-  // exactly these read paths (X-Mafutani-Token); sessions are forwarded
-  // too, but a Netlify session is not an edge session and the token is
-  // what authorizes the read.
-  const READ_PROXY_PATHS = ["/api/quotes", "/api/screener", "/api/symbols",
-    "/api/universe", "/api/bases", "/api/exchanges", "/api/stream/status"];
-  if (READ_PROXY_PATHS.some((p) => pathname === p || pathname.startsWith(p + "/"))) {
-    const base = (process.env.CHAIN_API_URL || "").replace(/\/+$/, "");
-    if (base) {
-      const url = new URL(req.url);
-      const target = base + pathname + (url.search || "");
-      const headers: Record<string, string> = { "Content-Type": req.headers.get("content-type") || "application/json" };
-      if (process.env.CHAIN_API_TOKEN) headers["X-Mafutani-Token"] = process.env.CHAIN_API_TOKEN;
-      const chainUser = await currentUser(req);
-      if (chainUser) headers["X-Mafutani-User"] = chainUser.email;
-      if (req.headers.get("x-session")) headers["X-Session"] = req.headers.get("x-session")!;
-      if (req.headers.get("cookie")) headers["Cookie"] = req.headers.get("cookie")!;
-      try {
-        const upstream = await fetch(target, {
-          method: req.method,
-          headers,
-          body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.text(),
-        });
-        if (upstream.status >= 500) {
-          // Edge offline: honest unavailability, never stale synthetic data.
-          return error(502, "Edge market-data service unreachable; it will resume when the edge node is back online.");
-        }
-        const raw = await upstream.arrayBuffer();
-        return new Response(raw, {
-          status: upstream.status,
-          headers: {
-            "Content-Type": upstream.headers.get("content-type") || "application/json",
-            "Cache-Control": "no-store",
-          },
-        });
-      } catch (e) {
-        return error(502, `Edge market-data service unreachable: ${(e as Error).message}`);
-      }
-    }
+  if (edgeBase && EDGE_READS.some(matches)) {
+    return proxyToEdge("Edge market-data service");
   }
 
   const res = await router.handle(req, pathname);
