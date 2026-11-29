@@ -1614,14 +1614,22 @@
   function pageChart(sym) {
     hideLogin();
     sym = (sym || defaultSymbol() || "").trim().toUpperCase();
-    // A resolved symbol with no live data on this node (stale choice,
-    // deep link to a non-live instrument) must not produce an empty
-    // chart: fall back to the picker, which only offers real feeds.
-    var liveSyms = Object.keys(state.quotes || {});
-    if (sym && liveSyms.length && liveSyms.indexOf(sym) < 0) {
-      sym = "";
-    }
-    if (!sym) {
+    // Resolve the instrument against the LIVE quote feed before drawing
+    // anything: a chosen/deep-linked symbol with no real feed falls back
+    // to the picker (never an empty chart). state.quotes is empty on a
+    // fresh page load, so this must go through the network, not memory.
+    api("GET", "/api/quotes").then(function (r) {
+      var live = ((r && r.quotes) || []).map(function (q) { return q.symbol; });
+      if (sym && live.length && live.indexOf(sym) < 0) sym = "";
+      if (!sym) { chartAskForSymbol(); return; }
+      chartRender(sym);
+    }).catch(function () {
+      if (!sym) { chartAskForSymbol(); return; }
+      chartRender(sym);
+    });
+  }
+
+  function chartAskForSymbol() {
       // No default instrument exists yet (fresh device, no quote feed):
       // ask for one. Nothing here hardcodes a symbol.
       view().innerHTML = "<h2>Chart</h2>" +
@@ -1664,8 +1672,9 @@
       if (b) b.onclick = go;
       var inp = document.getElementById("chart-sym-pick");
       if (inp) inp.onkeydown = function (e) { if (e.key === "Enter") go(); };
-      return;
-    }
+  }
+
+  function chartRender(sym) {
     view().innerHTML = "<h2>Chart " + esc(sym) + "</h2><div id='ticker'></div>" +
       "<div id='qp' class='quote-grid'></div>" +
       "<div id='cstats' class='kpi-l'>loading…</div>" +
