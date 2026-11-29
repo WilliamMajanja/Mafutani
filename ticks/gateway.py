@@ -26,6 +26,7 @@ never blocks the pump thread: ticks are queued, not delivered inline.
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 
@@ -33,6 +34,33 @@ from . import npu as npu_mod
 
 STATUS_INTERVAL_S = 5.0
 SSE_MAX_S = 3600  # SSE connections are recycled hourly; clients reconnect
+
+
+def cors_origins():
+    """Allowlist for cross-origin stream access, from
+    MAFUTANI_STREAM_CORS_ORIGINS (comma-separated). Empty by default:
+    the gateway is same-origin only unless an operator explicitly opens
+    it for a specific UI origin (e.g. the hosted frontend on Netlify or
+    another tailnet node's UI)."""
+    raw = os.environ.get("MAFUTANI_STREAM_CORS_ORIGINS", "")
+    return [o.strip() for o in raw.split(",") if o.strip()]
+
+
+def cors_headers(handler):
+    """Access-Control-Allow-Origin for stream endpoints when the
+    request Origin is in the operator's allowlist. Returns a dict for
+    send_header use; {} when CORS is closed (the default)."""
+    origins = cors_origins()
+    if not origins or not hasattr(handler, "headers"):
+        return {}
+    origin = handler.headers.get("Origin", "")
+    if not origin:
+        return {}
+    if "*" in origins:
+        return {"Access-Control-Allow-Origin": "*", "Vary": "Origin"}
+    if origin in origins:
+        return {"Access-Control-Allow-Origin": origin, "Vary": "Origin"}
+    return {}
 
 
 class StreamGateway:
@@ -197,6 +225,8 @@ class StreamGateway:
             handler.send_header("Cache-Control", "no-cache")
             handler.send_header("Connection", "keep-alive")
             handler.send_header("X-Accel-Buffering", "no")
+            for k, v in cors_headers(handler).items():
+                handler.send_header(k, v)
             handler.end_headers()
         except Exception:
             return True

@@ -3648,7 +3648,7 @@ class Router:
         """Engine + NPU + micro-block telemetry for the status bar."""
         try:
             from ticks.engine import engine_enabled, get_engine
-            from ticks.gateway import StreamGateway
+            from ticks.gateway import StreamGateway, cors_headers
             from ticks.microblock import get_worker
             engine = get_engine() if engine_enabled() else None
             gw = StreamGateway(engine, microblock=get_worker())
@@ -3658,7 +3658,7 @@ class Router:
                 st["stream"] = {"mode": "OFFLINE",
                                 "note": "tick engine disabled (set "
                                         "MAFUTANI_TICKS_ENABLED=1)"}
-            return _send_json(h, st)
+            return _send_json(h, st, extra_headers=cors_headers(h))
         except Exception as e:
             return _err(h, "stream status failed: {}".format(e), 500)
 
