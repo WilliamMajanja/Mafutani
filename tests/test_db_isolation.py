@@ -148,6 +148,20 @@ class TestNoStrayDbEnvVars(unittest.TestCase):
         """
         with open(db_mod.__file__, encoding="utf-8") as fh:
             src = fh.read()
+        # The guard's spirit is "an env var a DB layer actually reads,
+        # so setting it in a test takes effect instead of silently
+        # hitting a default file". Other DB layers read their own vars;
+        # consult them the same way so a test that points the chain (or
+        # the cluster, tick store, securities or faucet DB) at a sandbox
+        # is recognized as authoritative too.
+        import chain.ledger as _chain_ledger
+        import node.cluster as _cluster
+        import ticks.store as _ticks_store
+        import securities.accounting as _acct
+        import securities.cdsc as _cdsc
+        src += "\n".join(
+            open(m.__file__, encoding="utf-8").read()
+            for m in (_chain_ledger, _cluster, _ticks_store, _acct, _cdsc))
         found = set()
         for m in re.finditer(r"os\.environ(?:\.get)?\(?[\(\[]?"
                              r'[\'"]([A-Za-z_][A-Za-z0-9_]*)[\'"]', src):
