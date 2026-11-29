@@ -7,7 +7,18 @@ export type WikiArticle = { slug: string; title: string; category: string; body:
 
 const A = (slug: string, title: string, category: string, body: string): WikiArticle => ({ slug, title, category, body });
 
-export function wikiArticles(): WikiArticle[] {
+export function wikiArticles(siteUrl?: string): WikiArticle[] {
+  // {{SITE_URL}} is resolved at serve time from the request host (or
+  // Netlify's process.env.URL) so articles never hardcode a domain.
+  const URL_TOKEN = "{{SITE_URL}}";
+  const resolved = siteUrl || process.env.URL || "";
+  return (rawArticles() as WikiArticle[]).map((a) => ({
+    ...a,
+    body: a.body.split(URL_TOKEN).join(resolved),
+  }));
+}
+
+function rawArticles(): WikiArticle[] {
   return [
     A("start", "Start here: environments and modes", "Start here",
 `Two environments share one codebase:
@@ -21,7 +32,7 @@ LOCAL / RASPBERRY PI
 
 HOSTED
 - Netlify SPA + functions, Neon Postgres
-- URL: https://mafutani.org
+- URL: {{SITE_URL}}
 - Trading mode: LIVE-ONLY (paper order entry returns 403)
 - Live venues: Alpaca (US equities/crypto), MT5 bridge (FX/metals/energy/indices)
 - CommCoin: proxied to CHAIN_API_URL; unavailable until configured
@@ -363,8 +374,8 @@ Next actions: TOTP/SSO, shared rate-limit store, live venue, chain service,
 penetration test, KYC/AML program, restore drill.
 
 Verification:
-  curl -sI https://mafutani.org/ | grep -Ei 'content-security|x-frame|strict-transport'
-  curl -s https://mafutani.org/api/admin/hardening -H "X-Session: $TOKEN"
+  curl -sI {{SITE_URL}}/ | grep -Ei 'content-security|x-frame|strict-transport'
+  curl -s {{SITE_URL}}/api/admin/hardening -H "X-Session: $TOKEN"
 
 This is a control checklist, not a certification or guarantee.`),
 

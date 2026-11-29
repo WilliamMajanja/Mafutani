@@ -204,6 +204,15 @@ def build_engine(store_kind=None, source_kind=None, symbols=None, seed=None,
                                      endpoint=checkpoint_url)
         except Exception:
             checkpoint = None
+    elif os.environ.get("MAFUTANI_CANDLES_LOCAL", "1") != "0":
+        # No Neon checkpoint target: persist closed 1m candles into the
+        # app's own candles_1m table so the edge's charts serve real 1m
+        # bars from the live stream instead of falling back to daily.
+        try:
+            from .store import LocalCandleStore
+            checkpoint = LocalCandleStore()
+        except Exception:
+            checkpoint = None
     return TickEngine(source, tick_store=store, checkpoint_store=checkpoint)
 
 

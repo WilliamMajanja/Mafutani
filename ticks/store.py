@@ -333,6 +333,75 @@ class NullStore(HotStore):
         return {"name": self.name, "queued": 0, "written": 0, "dropped": 0}
 
 
+class LocalCandleStore(HotStore):
+    """Persists closed 1m candles into the app's own candles_1m table
+    (the self-hosted twin of the Neon checkpoint path). Used when no
+    MAFUTANI_CHECKPOINT_URL is configured, so the edge node's charts
+    serve real 1m bars aggregated from the live tick stream instead of
+    falling back to daily candles. Batched on the writer thread with
+    retention pruning (MAFUTANI_CANDLE_RETENTION_S, default 7 days)."""
+
+    name = "local_candles"
+
+    def __init__(self, db_path=None, retention_s=7 * 86400):
+        self.path = str(db_path or os.environ.get(
+            "DB_PATH", os.path.join("data", "trading.db")))
+        self.retention_s = int(retention_s or 7 * 86400)
+        self._conn = sqlite3.connect(self.path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._writer = _WriterThread(self._write_rows).start()
+
+    def _write_rows(self, candles):
+        cur = self._conn.cursor()
+        for c in candles:
+            try:
+                cur.execute(
+                    "INSERT INTO candles_1m (symbol, ts, open, high, low,"
+                    " close, volume, source) VALUES (?,?,?,?,?,?,?,'ticks')"
+                    " ON CONFLICT(symbol, ts) DO UPDATE SET"
+                    " open = excluded.open, high = excluded.high,"
+                    " low = excluded.low, close = excluded.close,"
+                    " volume = excluded.volume, source = 'ticks'",
+                    (str(c.get("symbol") or "").upper(),
+                     int(c.get("ts") or 0), float(c.get("open") or 0),
+                     float(c.get("high") or 0), float(c.get("low") or 0),
+                     float(c.get("close") or 0),
+                     float(c.get("volume") or 0)))
+            except Exception:
+                continue
+        # Retention: the 1m table is the chart feed; prune by epoch ts.
+        cutoff = int(time.time()) - self.retention_s
+        try:
+            cur.execute("DELETE FROM candles_1m WHERE ts < ?", (cutoff,))
+        except Exception:
+            pass
+        self._conn.commit()
+
+    def submit(self, candle):
+        """Queue one closed candle (from ticks.agg.CandleAggregator)."""
+        self._writer.enqueue({
+            "symbol": candle.get("symbol"),
+            "ts": int(candle.get("ts") or 0),
+            "open": candle.get("open"), "high": candle.get("high"),
+            "low": candle.get("low"), "close": candle.get("close"),
+            "volume": candle.get("volume") or 0.0,
+        })
+
+    def close(self):
+        self._writer.stop()
+        try:
+            self._conn.close()
+        except Exception:
+            pass
+
+    def status(self):
+        st = self._writer.status()
+        st["name"] = self.name
+        st["path"] = self.path
+        st["retention_s"] = self.retention_s
+        return st
+
+
 def build_store(kind=None, **kw):
     """Factory: sqlite | questdb | neon_checkpoint | null.
 

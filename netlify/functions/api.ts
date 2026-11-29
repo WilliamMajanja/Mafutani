@@ -1652,7 +1652,16 @@ router.on("GET", "/api/me/entitlements", async ({ req }) => {
   const u: any = await db()`SELECT tier, email, display_name FROM users WHERE id = ${sess[0].user_id}`;
   return json({ tier: u[0]?.tier || "Free", email: u[0]?.email || "", display_name: u[0]?.display_name || "", entitlements: {} });
 });
-router.on("GET", "/api/policies", async () => json({ ...policies(), wiki: wikiArticles() }));
+router.on("GET", "/api/policies", async ({ req }) => {
+  // Wiki URLs resolve to this request's host, never a hardcoded domain:
+  // the same articles read correctly on mafutani.org, a preview branch,
+  // or a tailnet host.
+  const host = (() => {
+    try { return new URL(req.url).host; } catch { return ""; }
+  })();
+  const siteUrl = "https://" + (host || new URL(process.env.URL || "https://mafutani.org").host);
+  return json({ ...policies(), wiki: wikiArticles(siteUrl) });
+});
 router.on("GET", "/api/kyc/me", async ({ req }) => {
   const token = getSessionToken(req);
   const sess: any = await db()`SELECT user_id FROM sessions WHERE token = ${token} AND expires_at > ${Math.floor(Date.now()/1000)}`;

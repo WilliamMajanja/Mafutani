@@ -472,12 +472,15 @@ def build():
 
     # 18
     s += [H1("18. Runbooks and verification commands")]
+    s += [P("Replace <PROD_URL> with this deployment's address "
+            "(https://mafutani.org, a tailnet host, or a preview URL) -- "
+            "the textbook never hardcodes a domain.", "Warnx")]
     s += [P("Health and auth", "H2x")]
-    s += [P("curl -s https://mafutani.org/api/status\n"
-            "curl -s -X POST https://mafutani.org/api/auth/login -H 'Content-Type: application/json' \\\n"
+    s += [P("curl -s https://<PROD_URL>/api/status\n"
+            "curl -s -X POST https://<PROD_URL>/api/auth/login -H 'Content-Type: application/json' \\\n"
             "  -d '{\"email\":\"<admin>\",\"password\":\"<password>\"}'", "Codex")]
     s += [P("Paper order must be refused on hosted", "H2x")]
-    s += [P("curl -i -X POST https://mafutani.org/api/orders \\\n"
+    s += [P("curl -i -X POST https://<PROD_URL>/api/orders \\\n"
             "  -H 'Content-Type: application/json' -H \"X-Session: $TOKEN\" \\\n"
             "  -d '{\"symbol\":\"AAPL\",\"side\":\"buy\",\"qty\":1,\"mode\":\"paper\"}'\n"
             "# expect HTTP 403, live only", "Codex")]
@@ -486,7 +489,7 @@ def build():
             "systemctl --user status mafutani\n"
             "curl -s http://127.0.0.1:8000/api/chain/wallet -H \"X-Session: $TOKEN\"", "Codex")]
     s += [P("News ingestion", "H2x")]
-    s += [P("curl -s 'https://mafutani.org/api/news?symbol=AAPL&limit=5'", "Codex")]
+    s += [P("curl -s 'https://<PROD_URL>/api/news?symbol=AAPL&limit=5'", "Codex")]
 
     s += [PageBreak(), H1("17A. Trade approvals and 3/3 admin consensus")]
     s += [P("Every hosted live order is a request. It is journaled as a trade_request "

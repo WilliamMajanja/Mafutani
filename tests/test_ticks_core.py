@@ -414,6 +414,37 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_store("questdb")  # no URL configured
 
+    def test_local_candle_store_persists_into_candles_1m(self):
+        from ticks.store import LocalCandleStore
+        with tempfile.TemporaryDirectory() as d:
+            db_path = os.path.join(d, "trading.db")
+            conn = sqlite3.connect(db_path)
+            conn.execute(
+                "CREATE TABLE candles_1m (symbol TEXT NOT NULL, ts INTEGER"
+                " NOT NULL, open REAL NOT NULL, high REAL NOT NULL,"
+                " low REAL NOT NULL, close REAL NOT NULL,"
+                " volume REAL NOT NULL DEFAULT 0,"
+                " source TEXT NOT NULL DEFAULT 'synthetic',"
+                " UNIQUE (symbol, ts))")
+            conn.commit()
+            conn.close()
+            store = LocalCandleStore(db_path=db_path)
+            store.submit({"symbol": "BTCUSD", "ts": 1900000000,
+                          "open": 1.0, "high": 2.0, "low": 0.5,
+                          "close": 1.5, "volume": 7.0})
+            deadline = time.time() + 5
+            while store.status()["written"] < 1 and time.time() < deadline:
+                time.sleep(0.05)
+            store.close()
+            conn = sqlite3.connect(db_path)
+            row = conn.execute(
+                "SELECT * FROM candles_1m WHERE symbol='BTCUSD'"
+                " AND ts=1900000000").fetchone()
+            self.assertIsNotNone(row)
+            self.assertEqual(row[6], "ticks")  # source column
+            self.assertAlmostEqual(row[4], 1.5)  # close
+            conn.close()
+
 
 class WsProtoTests(unittest.TestCase):
     def test_frame_roundtrip_through_reader(self):
