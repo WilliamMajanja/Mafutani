@@ -442,8 +442,8 @@ class StoreTests(unittest.TestCase):
                 "SELECT * FROM candles_1m WHERE symbol='BTCUSD'"
                 " AND ts=1900000000").fetchone()
             self.assertIsNotNone(row)
-            self.assertEqual(row[6], "ticks")  # source column
-            self.assertAlmostEqual(row[4], 1.5)  # close
+            self.assertEqual(row[7], "ticks")  # source column
+            self.assertAlmostEqual(row[5], 1.5)  # close
             conn.close()
 
 
