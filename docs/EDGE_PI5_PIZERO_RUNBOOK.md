@@ -103,7 +103,12 @@ on Debian Trixie + rpi kernel (all from repos, no third-party sources):
 # Hailo-10H AI HAT (NPU — 40 TOPS AI compute, top mining tier):
 sudo apt update && sudo apt install -y hailo-h10-all
 sudo sh -c 'echo "dtparam=pciex1_gen=3" >> /boot/firmware/config.txt'  # Gen 3
-sudo reboot        # loads hailo_pci; verify: ls /dev/hailo0 && hailortcli fw-control identify
+sudo reboot        # loads hailo1x_pci; verify: ls /dev/hailo0 && hailortcli fw-control identify
+
+# One-shot equivalent of the whole section (KDE + Terminator + tmux,
+# Mesa/Vulkan, Wine + Box64, OpenCode, unimatrix, sddm AUTO-LOGIN,
+# plus the DKMS rebuild notes for kernel upgrades):
+#   sudo bash scripts/pi_desktop.sh
 
 # KDE Plasma desktop + Terminator:
 sudo apt install -y kde-plasma-desktop sddm terminator
