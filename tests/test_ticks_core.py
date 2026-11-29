@@ -10,6 +10,7 @@ is exercised against an in-process stdlib socket server.
 import contextlib
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 import time
