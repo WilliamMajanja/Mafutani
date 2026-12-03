@@ -157,6 +157,47 @@ class FinnhubProvider(TicksProvider):
             self.mark_fail(e); return None
 
 
+class TillaProvider(TicksProvider):
+    name = "tilla"
+    @property
+    def capabilities(self):
+        return ProviderCapabilities(("equities", "crypto", "fx", "macro"), False, True, True, True, 100)
+    def _key(self):
+        return os.environ.get("TILLA_API_KEY")
+    def fetch_book(self, symbol):
+        k = self._key()
+        if not k:
+            self.mark_fail("no key"); return None
+        try:
+            d = _get("https://api.tillacrypto.com/v1/tick?markets=" + urllib.parse.quote(str(symbol).lower()) + "&key=" + k)
+            # best-effort parse
+            px = 0.0
+            if isinstance(d, dict):
+                px = float(d.get("price") or d.get("last") or 0)
+            return {"bid": px, "ask": px, "last": px, "volume": 0.0}
+        except Exception as e:
+            self.mark_fail(e); return None
+
+
+class TickDBProvider(TicksProvider):
+    name = "tickdb"
+    @property
+    def capabilities(self):
+        return ProviderCapabilities(("equities", "crypto", "fx", "metals", "indices"), False, True, True, True, 60)
+    def _key(self):
+        return os.environ.get("TICKDB_API_KEY")
+    def fetch_book(self, symbol):
+        k = self._key()
+        if not k:
+            self.mark_fail("no key"); return None
+        try:
+            d = _get("https://api.tickdb.ai/v1/market/ticker?symbol=" + urllib.parse.quote(str(symbol).upper()) + "&apikey=" + k)
+            px = float((d.get("data") or {}).get("last") or d.get("last") or 0) if isinstance(d, dict) else 0.0
+            return {"bid": px, "ask": px, "last": px, "volume": 0.0}
+        except Exception as e:
+            self.mark_fail(e); return None
+
+
 class AlpacaProvider(TicksProvider):
     name = "alpaca"
     @property

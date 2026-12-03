@@ -4,7 +4,8 @@ from __future__ import annotations
 import os
 
 from .adapters import (BinanceProvider, CoinbaseProvider, KrakenProvider,
-                       BiquoteProvider, FinnhubProvider, AlpacaProvider)
+                       BiquoteProvider, FinnhubProvider, AlpacaProvider,
+                       TillaProvider, TickDBProvider)
 from .manager import ProviderManager
 
 
@@ -16,6 +17,8 @@ def default_registry():
     reg["biquote"] = BiquoteProvider()
     reg["finnhub"] = FinnhubProvider()
     reg["alpaca"] = AlpacaProvider()
+    reg["tilla"] = TillaProvider()
+    reg["tickdb"] = TickDBProvider()
     return reg
 
 
