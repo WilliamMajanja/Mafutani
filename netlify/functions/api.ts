@@ -897,7 +897,7 @@ router.on("POST", "/api/orders", async ({ req }) => {
     const riskRows: any = await db()`
       SELECT max_position_qty, max_notional, kill_switch FROM risk_limits WHERE user_id = ${user.id}
     `;
-    const risk = riskRows[0] || { max_position_qty: 100, max_notional: 100000, kill_switch: 0 };
+    const risk = riskRows[0] || { max_position_qty: 1000, max_notional: 1000000, kill_switch: 0 };
     if (Number(risk.kill_switch)) return error(403, "kill switch is on");
     if (notional > Number(risk.max_notional)) {
       return error(403, `order notional ${notional.toFixed(2)} exceeds max_notional ${risk.max_notional}`);
@@ -1285,8 +1285,8 @@ router.on("GET", "/api/risk", async ({ req }) => {
     return json(rows[0] || {
       user_id: user.id,
       max_position_qty: 100,
-      max_notional: 100000,
-      max_daily_loss: 1000,
+      max_notional: 1000000,
+      max_daily_loss: 10000,
       max_trades_per_hour: 20,
       kill_switch: 0,
     });

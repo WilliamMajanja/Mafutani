@@ -21,9 +21,9 @@ import json
 import time
 
 DEFAULTS = {
-    "max_position_qty": 100.0,
-    "max_notional": 100000.0,
-    "max_daily_loss": 1000.0,
+    "max_position_qty": 1000.0,
+    "max_notional": 1000000.0,
+    "max_daily_loss": 10000.0,
     "max_trades_per_hour": 20,
     "cooldown_after_losses": 2,
     "allowlist_json": "[]",

@@ -62,7 +62,7 @@ export async function executeOrder(userId: number, input: OrderInput) {
   const riskRows: any = await db()`
     SELECT max_position_qty, max_notional, kill_switch FROM risk_limits WHERE user_id = ${userId}
   `;
-  const risk = riskRows[0] || { max_position_qty: 100, max_notional: 100000, kill_switch: 0 };
+  const risk = riskRows[0] || { max_position_qty: 1000, max_notional: 1000000, kill_switch: 0 };
   if (Number(risk.kill_switch)) throw httpError(403, "kill switch is on");
 
   if (isLive) {

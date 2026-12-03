@@ -26,7 +26,7 @@ export async function fillOrderManually(orderId: number, price: number, adminId:
     throw new Error(`fill price ${price} is outside 0.25x–4x the last quote ${quote.last}`);
   }
   const riskRows: any = await db()`SELECT max_notional FROM risk_limits WHERE user_id = ${o.user_id}`;
-  const maxNotional = Number(riskRows[0]?.max_notional || 100000);
+  const maxNotional = Number(riskRows[0]?.max_notional || 1000000);
   if (qty * price > maxNotional) throw new Error(`fill notional ${qty * price} exceeds max_notional ${maxNotional}`);
   if (!symbol || !isFinite(qty) || qty <= 0 || (side !== "buy" && side !== "sell")) {
     throw new Error("order is malformed");

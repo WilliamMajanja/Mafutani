@@ -92,7 +92,7 @@ class TestRisk(unittest.TestCase):
 
     def test_default_limits_sane(self):
         lim = risk.get_limits(self.conn, self.uid)
-        self.assertEqual(lim["max_position_qty"], 100.0)
+        self.assertEqual(lim["max_position_qty"], 1000.0)
         self.assertEqual(lim["kill_switch"], 0)
 
     def test_over_limit_order_blocked(self):

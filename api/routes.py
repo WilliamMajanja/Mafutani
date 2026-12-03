@@ -701,7 +701,7 @@ def _fallback_risk_check(conn, user_id, order):
         from core.risk import get_limits as _get_limits
         limits = _get_limits(conn, user_id)
     except Exception:
-        limits = {"max_position_qty": 100.0, "max_notional": 100000.0,
+        limits = {"max_position_qty": 1000.0, "max_notional": 1000000.0,
                   "max_trades_per_hour": 20, "kill_switch": 0, "allowlist_json": "[]"}
     if int(limits.get("kill_switch") or 0):
         return False, "kill-switch engaged"
@@ -6030,7 +6030,7 @@ class Router:
                 name=str(data.get("name", "")).strip() or "agent",
                 strategy=str(data.get("strategy", "ema_trend")).strip(),
                 symbols=data.get("symbols") or [],
-                max_notional=data.get("max_notional", 5000),
+                max_notional=data.get("max_notional", 50000),
                 max_actions_per_hour=data.get("max_actions_per_hour", 12),
                 # auto_execute is opt-in and defaults off.
                 auto_execute=bool(data.get("auto_execute", False)),

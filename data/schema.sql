@@ -379,9 +379,9 @@ CREATE TABLE IF NOT EXISTS positions (
 -- ---------------------------------------------------------------- risk_limits
 CREATE TABLE IF NOT EXISTS risk_limits (
   user_id              INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-  max_position_qty     REAL NOT NULL DEFAULT 100,
-  max_notional         REAL NOT NULL DEFAULT 100000,
-  max_daily_loss       REAL NOT NULL DEFAULT 1000,
+  max_position_qty     REAL NOT NULL DEFAULT 1000,
+  max_notional         REAL NOT NULL DEFAULT 1000000,
+  max_daily_loss       REAL NOT NULL DEFAULT 10000,
   max_trades_per_hour  INTEGER NOT NULL DEFAULT 20,
   cooldown_after_losses INTEGER NOT NULL DEFAULT 2,
   allowlist_json       TEXT NOT NULL DEFAULT '[]',

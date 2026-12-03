@@ -50,7 +50,7 @@ except ImportError:  # pragma: no cover - direct-path execution
 STATES = ("draft", "running", "paused", "halted", "retired")
 
 DEFAULT_MAX_ACTIONS_PER_HOUR = 12
-DEFAULT_MAX_NOTIONAL = 5000.0
+DEFAULT_MAX_NOTIONAL = 50000.0
 # How many bars of history an agent needs before it may propose at all.
 # Below this the god features are not converged and any signal is noise.
 MIN_BARS = 60
