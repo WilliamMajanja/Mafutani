@@ -1992,6 +1992,12 @@ class Router:
             return self._banking_reconcile(conn, h)
         if path == "/api/banking/audit" and method == "GET":
             return self._banking_audit(conn, h)
+        if path == "/api/iot/devices" and method == "POST":
+            return self._iot_register(conn, h)
+        if path == "/api/iot/telemetry" and method == "POST":
+            return self._iot_telemetry(conn, h)
+        if path == "/api/iot/attest" and method == "POST":
+            return self._iot_attest(conn, h)
         if path == "/api/stream/replay" and method == "POST":
             return self._stream_replay(conn, h)
         if path == "/api/stream/checkpoints" and method == "POST":
@@ -4166,6 +4172,51 @@ class Router:
             return _send_json(h, {"audit": bm.audit_export(tenant, limit)})
         except Exception as e:
             return _err(h, "audit failed: {}".format(e), 500)
+
+    def _iot_register(self, conn, h):
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from iot.core import IoTModule
+            m = IoTModule()
+            rec = m.register_device(data.get("device_id"), data.get("kind", "sensor"),
+                                    data.get("pubkey"), data.get("metadata"))
+            return _send_json(h, rec, 201)
+        except Exception as e:
+            return _err(h, "register failed: {}".format(e), 500)
+
+    def _iot_telemetry(self, conn, h):
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from iot.core import IoTModule
+            m = IoTModule()
+            # device must be registered in this instance; best-effort
+            m.register_device(data.get("device_id"), data.get("kind", "sensor"))
+            res = m.ingest_telemetry(data.get("device_id"), data.get("payload", {}),
+                                     data.get("signature"))
+            return _send_json(h, res, 201 if res.get("ok") else 400)
+        except Exception as e:
+            return _err(h, "telemetry failed: {}".format(e), 500)
+
+    def _iot_attest(self, conn, h):
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from iot.core import IoTModule
+            m = IoTModule()
+            m.register_device(data.get("device_id"), data.get("kind", "sensor"))
+            res = m.attestation(data.get("device_id"), data.get("nonce"),
+                                data.get("signature"))
+            return _send_json(h, res)
+        except Exception as e:
+            return _err(h, "attest failed: {}".format(e), 500)
 
     def _stream_replay(self, conn, h):
         """Swap the engine onto a JSONL tick tape (auth + CSRF)."""
