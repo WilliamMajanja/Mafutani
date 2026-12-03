@@ -183,6 +183,9 @@ def settle_with_mft(conn, commission_id, treasury_wallet=None):
     treasury = treasury_wallet or os.environ.get(
         "MAFUTANI_TREASURY_WALLET",
         os.path.join("data", "wallets", "treasury.json"))
+    treasury = str(treasury)
+    if "\x00" in treasury or ".." in treasury.replace("\\", "/").split("/"):
+        return False, {"error": "invalid treasury wallet path"}
     if not os.path.isfile(treasury):
         return False, {"error": "treasury wallet not configured"}
     try:

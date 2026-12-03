@@ -17,7 +17,10 @@ from chain.ledger import Chain, canonical_tx_bytes, sighash, txid_for, MAX_MEMO_
 
 class Wallet(object):
     def __init__(self, path, chain=None):
-        self.path = path
+        p = str(path)
+        if "\x00" in p or ".." in p.replace("\\", "/").split("/"):
+            raise ValueError("invalid wallet path")
+        self.path = p
         self.chain = chain
         self.data = None
 

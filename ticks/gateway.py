@@ -226,7 +226,10 @@ class StreamGateway:
             handler.send_header("Connection", "keep-alive")
             handler.send_header("X-Accel-Buffering", "no")
             for k, v in cors_headers(handler).items():
-                handler.send_header(k, v)
+                hk = str(k).replace("\r", "").replace("\n", "")
+                hv = str(v).replace("\r", "").replace("\n", "")
+                if hk:
+                    handler.send_header(hk, hv)
             handler.end_headers()
         except Exception:
             return True

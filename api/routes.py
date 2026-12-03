@@ -93,7 +93,11 @@ def _send_json(handler, obj, status=200, extra_headers=None):
     handler.send_header("Content-Type", "application/json")
     handler.send_header("Content-Length", str(len(body)))
     for k, v in (extra_headers or {}).items():
-        handler.send_header(k, v)
+        # Guard against HTTP response splitting from untrusted header data.
+        hk = str(k).replace("\r", "").replace("\n", "")
+        hv = str(v).replace("\r", "").replace("\n", "")
+        if hk and "\x00" not in hk:
+            handler.send_header(hk, hv)
     handler.end_headers()
     try:
         handler.wfile.write(body)
