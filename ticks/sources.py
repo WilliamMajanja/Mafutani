@@ -502,4 +502,19 @@ def build_source(kind, **kw):
         return HttpPollSource(kw.get("symbols", []), kw["fetch"],
                               interval_s=kw.get("interval_s", 1.0),
                               venue=kw.get("venue", "poll"))
+    if kind == "provider":
+        from .providers.registry import manager_from_env
+        mgr = manager_from_env()
+        return mgr.make_source(kw.get("symbols", []),
+                               interval_s=kw.get("interval_s", 1.0))
+    if kind == "provider_named":
+        from .providers.registry import default_registry
+        from .providers.manager import ProviderManager
+        name = str(kw.get("provider", "")).strip().lower()
+        reg = default_registry()
+        if name not in reg:
+            raise ValueError("unknown provider '{}'".format(name))
+        mgr = ProviderManager({name: reg[name]}, primary=name, fallbacks=[])
+        return mgr.make_source(kw.get("symbols", []),
+                               interval_s=kw.get("interval_s", 1.0))
     raise ValueError("unknown tick source kind '{}'".format(kind))
