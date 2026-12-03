@@ -4040,6 +4040,11 @@ class Router:
             gw = StreamGateway(engine, microblock=get_worker())
             st = gw.status()
             st["enabled"] = engine_enabled()
+            try:
+                from ticks.providers.registry import manager_from_env
+                st["providers"] = manager_from_env().status()
+            except Exception as e:
+                st["providers"] = {"error": str(e)[:200]}
             if engine is None:
                 st["stream"] = {"mode": "OFFLINE",
                                 "note": "tick engine disabled (set "
