@@ -18,9 +18,18 @@ from chain.ledger import Chain, canonical_tx_bytes, sighash, txid_for, MAX_MEMO_
 class Wallet(object):
     def __init__(self, path, chain=None):
         p = str(path)
-        if "\x00" in p or ".." in p.replace("\\", "/").split("/"):
+        if "\x00" in p:
             raise ValueError("invalid wallet path")
-        self.path = p
+        # Confine wallet files to the application working tree to prevent
+        # path traversal from untrusted input (CodeQL: uncontrolled path).
+        resolved = os.path.abspath(p)
+        root = os.path.abspath(os.getcwd())
+        try:
+            if os.path.commonpath([root, resolved]) != root:
+                raise ValueError("wallet path outside application root")
+        except ValueError:
+            raise ValueError("wallet path outside application root")
+        self.path = resolved
         self.chain = chain
         self.data = None
 
