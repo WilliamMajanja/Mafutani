@@ -184,8 +184,16 @@ def settle_with_mft(conn, commission_id, treasury_wallet=None):
         "MAFUTANI_TREASURY_WALLET",
         os.path.join("data", "wallets", "treasury.json"))
     treasury = str(treasury)
-    if "\x00" in treasury or ".." in treasury.replace("\\", "/").split("/"):
+    if "\x00" in treasury:
         return False, {"error": "invalid treasury wallet path"}
+    resolved = os.path.abspath(treasury)
+    root = os.path.abspath(os.getcwd())
+    try:
+        if os.path.commonpath([root, resolved]) != root:
+            return False, {"error": "treasury wallet path outside application root"}
+    except ValueError:
+        return False, {"error": "treasury wallet path outside application root"}
+    treasury = resolved
     if not os.path.isfile(treasury):
         return False, {"error": "treasury wallet not configured"}
     try:
