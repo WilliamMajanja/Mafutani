@@ -1978,6 +1978,12 @@ class Router:
         # tick stream gateway (edge node)
         if path == "/api/stream/status" and method == "GET":
             return self._stream_status(conn, h)
+        if path == "/api/payments/route" and method == "POST":
+            return self._payment_route(conn, h)
+        if path == "/api/payments/create" and method == "POST":
+            return self._payment_create(conn, h)
+        if path.startswith("/api/payments/") and method == "GET":
+            return self._payment_status(conn, h, path)
         if path == "/api/stream/replay" and method == "POST":
             return self._stream_replay(conn, h)
         if path == "/api/stream/checkpoints" and method == "POST":
@@ -4052,6 +4058,47 @@ class Router:
             return _send_json(h, st, extra_headers=cors_headers(h))
         except Exception as e:
             return _err(h, "stream status failed: {}".format(e), 500)
+
+    def _payment_route(self, conn, h):
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from payments.gateway import PaymentGateway
+            gw = PaymentGateway()
+            r = gw.route(data.get("currency", "USD"), data.get("amount", 0),
+                         data.get("country"))
+            return _send_json(h, r.to_dict())
+        except Exception as e:
+            return _err(h, "route failed: {}".format(e), 500)
+
+    def _payment_create(self, conn, h):
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from payments.gateway import PaymentGateway
+            gw = PaymentGateway()
+            rec = gw.create_payment(data.get("amount", 0), data.get("currency", "USD"),
+                                    data.get("destination", ""), data.get("country"),
+                                    data.get("metadata"))
+            return _send_json(h, rec, 201)
+        except Exception as e:
+            return _err(h, "create failed: {}".format(e), 500)
+
+    def _payment_status(self, conn, h, path):
+        pid = path.split("/api/payments/")[-1].strip("/")
+        try:
+            from payments.gateway import PaymentGateway
+            gw = PaymentGateway()
+            rec = gw.status(pid)
+            if rec is None:
+                return _err(h, "unknown payment", 404)
+            return _send_json(h, rec)
+        except Exception as e:
+            return _err(h, "status failed: {}".format(e), 500)
 
     def _stream_replay(self, conn, h):
         """Swap the engine onto a JSONL tick tape (auth + CSRF)."""
