@@ -1984,6 +1984,14 @@ class Router:
             return self._payment_create(conn, h)
         if path.startswith("/api/payments/") and method == "GET":
             return self._payment_status(conn, h, path)
+        if path == "/api/banking/tenants" and method == "POST":
+            return self._banking_tenant_create(conn, h)
+        if path == "/api/banking/compliance" and method == "POST":
+            return self._banking_compliance(conn, h)
+        if path == "/api/banking/reconcile" and method == "POST":
+            return self._banking_reconcile(conn, h)
+        if path == "/api/banking/audit" and method == "GET":
+            return self._banking_audit(conn, h)
         if path == "/api/stream/replay" and method == "POST":
             return self._stream_replay(conn, h)
         if path == "/api/stream/checkpoints" and method == "POST":
@@ -4099,6 +4107,65 @@ class Router:
             return _send_json(h, rec)
         except Exception as e:
             return _err(h, "status failed: {}".format(e), 500)
+
+    def _banking_tenant_create(self, conn, h):
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from banking.core import BankingModule
+            # module-level singleton-ish via app state not available; create fresh
+            bm = BankingModule()
+            rec = bm.create_tenant(data.get("name", "bank"), data.get("tier", "standard"),
+                                   data.get("country"))
+            return _send_json(h, rec, 201)
+        except Exception as e:
+            return _err(h, "tenant create failed: {}".format(e), 500)
+
+    def _banking_compliance(self, conn, h):
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from banking.core import BankingModule
+            bm = BankingModule()
+            res = bm.compliance_check(data.get("tenant"), data.get("kind", "transaction"),
+                                     data.get("payload"))
+            return _send_json(h, res)
+        except Exception as e:
+            return _err(h, "compliance failed: {}".format(e), 500)
+
+    def _banking_reconcile(self, conn, h):
+        data, err = _read_json(h)
+        if err:
+            return _err(h, err)
+        data = data or {}
+        try:
+            from banking.core import BankingModule
+            bm = BankingModule()
+            rec = bm.reconcile(data.get("tenant"), data.get("account"),
+                               data.get("expected", 0), data.get("actual", 0))
+            return _send_json(h, rec)
+        except Exception as e:
+            return _err(h, "reconcile failed: {}".format(e), 500)
+
+    def _banking_audit(self, conn, h):
+        qs = getattr(h, "path", "") or ""
+        try:
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(qs).query)
+            tenant = (q.get("tenant") or [None])[0]
+            limit = int((q.get("limit") or ["1000"])[0])
+        except Exception:
+            tenant = None; limit = 1000
+        try:
+            from banking.core import BankingModule
+            bm = BankingModule()
+            return _send_json(h, {"audit": bm.audit_export(tenant, limit)})
+        except Exception as e:
+            return _err(h, "audit failed: {}".format(e), 500)
 
     def _stream_replay(self, conn, h):
         """Swap the engine onto a JSONL tick tape (auth + CSRF)."""
