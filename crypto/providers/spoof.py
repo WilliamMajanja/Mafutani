@@ -283,9 +283,9 @@ def get_spoofed_socket(family=socket.AF_INET, sock_type=socket.SOCK_DGRAM):
     if sock_type == socket.SOCK_DGRAM:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     src_ip = rotator.get_source_ip()
-    if src_ip:
+    if src_ip and src_ip not in ("0.0.0.0", "::"):
         try:
-            s.bind((src_ip, 0))  # nosec
+            s.bind((src_ip, 0))
         except OSError:
             pass
     return s

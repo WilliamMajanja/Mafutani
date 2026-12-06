@@ -8309,7 +8309,7 @@ class HTTPRedirectHandler(BaseHTTPRequestHandler):
         if "\r" in target or "\n" in target:
             target = "/"
         self.send_response(301)
-        self.send_header("Location", target)
+        self.send_header("Location", target.replace("\r", "").replace("\n", ""))
         self.send_header("Content-Length", "0")
         self.end_headers()
 
@@ -8386,7 +8386,7 @@ class CPIPHandler(BaseHTTPRequestHandler):
             allowed = [o.strip() for o in CORS_ALLOWED_ORIGINS.split(",") if o.strip()]
             origin = "".join(c for c in raw_origin if c.isprintable() and c not in "\r\n\t")
             if origin == raw_origin and origin in allowed:
-                self.send_header("Access-Control-Allow-Origin", origin)
+                self.send_header("Access-Control-Allow-Origin", origin.replace("\r","").replace("\n",""))
             else:
                 self.send_header("Access-Control-Allow-Origin", "")
         else:
@@ -8409,9 +8409,9 @@ class CPIPHandler(BaseHTTPRequestHandler):
         payload = json.dumps(body, indent=2).encode()
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
-        self.send_header("CPIP-Version", CPIP_VERSION)
-        self.send_header("CPIP-Device", DEVICE_TYPE)
-        self.send_header("CPIP-Pot-ID", POT_ID)
+        self.send_header("CPIP-Version", str(CPIP_VERSION).replace("\r","").replace("\n",""))
+        self.send_header("CPIP-Device", str(DEVICE_TYPE).replace("\r","").replace("\n",""))
+        self.send_header("CPIP-Pot-ID", str(POT_ID).replace("\r","").replace("\n",""))
         self._cors_headers()
         if extra_headers:
             for k, v in extra_headers.items():
