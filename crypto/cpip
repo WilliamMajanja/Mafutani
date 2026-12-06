@@ -1,0 +1,2061 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ── Color Helpers (Command Line Kung Fu, p.20-22) ────────────────────
+readonly RED='\033[0;31m'
+readonly GREEN='\033[0;32m'
+readonly YELLOW='\033[1;33m'
+readonly BLUE='\033[0;34m'
+readonly CYAN='\033[0;36m'
+readonly BOLD='\033[1m'
+readonly NC='\033[0m'
+
+info()  { echo -e "${CYAN}[*]${NC} $*"; }
+ok()    { echo -e "${GREEN}[OK]${NC} $*"; }
+warn()  { echo -e "${YELLOW}[!]${NC} $*" >&2; }
+err()   { echo -e "${RED}[X]${NC} $*" >&2; }
+die()   { err "$*"; exit 1; }
+
+# ── Temp File Handling with mktemp + trap cleanup (p.93-95) ──────────
+TMPDIR="${TMPDIR:-/tmp}"
+CPIP_TMP=""
+cleanup() { if [ -n "$CPIP_TMP" ]; then rm -rf "$CPIP_TMP"; fi; }
+trap cleanup EXIT
+mktmpdir() { CPIP_TMP=$(mktemp -d "${TMPDIR}/cpip.XXXXXX"); }
+
+# ── Clipboard Integration (p.19-20) ─────────────────────────────────
+clip_copy() {
+    if command -v xclip &>/dev/null; then
+        echo -n "$1" | xclip -selection clipboard
+    elif command -v xsel &>/dev/null; then
+        echo -n "$1" | xsel --clipboard --input
+    elif command -v pbcopy &>/dev/null; then
+        echo -n "$1" | pbcopy
+    elif [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy &>/dev/null; then
+        echo -n "$1" | wl-copy
+    else
+        return 1
+    fi
+}
+
+clip_paste() {
+    if command -v xclip &>/dev/null; then
+        xclip -selection clipboard -out
+    elif command -v xsel &>/dev/null; then
+        xsel --clipboard --output
+    elif command -v pbpaste &>/dev/null; then
+        pbpaste
+    elif [ -n "$WAYLAND_DISPLAY" ] && command -v wl-paste &>/dev/null; then
+        wl-paste
+    else
+        return 1
+    fi
+}
+
+# ── Argument Validation (p.7-8) ──────────────────────────────────────
+require_args() {
+    local need=$1; shift
+    local have=$#
+    [ "$have" -lt "$need" ] && die "Missing arguments. Expected $need, got $have.\nRun 'cpip help' for usage."
+}
+
+# ── Progress Spinner (p.180-182) ─────────────────────────────────────
+spinner() {
+    local pid=$1
+    local msg="${2:-Working}"
+    local sp='⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+    local i=0
+    while kill -0 "$pid" 2>/dev/null; do
+        printf "\r  ${CYAN}%s${NC} %s..." "${sp:i++%10:1}" "$msg"
+        sleep 0.1
+    done
+    printf "\r  ${GREEN}✓${NC} %s... done\n" "$msg"
+}
+
+CPIP_HOST="${CPIP_HOST:-localhost}"
+CPIP_PORT="${CPIP_PORT:-4180}"
+CPIP_SCHEME="${CPIP_SCHEME:-$( [ "${CPIP_SSL:-1}" = "0" ] && printf http || printf https )}"
+
+# The server creates a local self-signed certificate by default. Disable TLS
+# verification only for the default loopback endpoint; verify remote servers.
+curl() {
+    local arg
+    for arg in "$@"; do
+        if [[ "$CPIP_HOST" == "localhost" || "$CPIP_HOST" == "127.0.0.1" || "$CPIP_HOST" == "::1" ]] && \
+           [[ "$arg" == "$(base_url)"* ]]; then
+            command curl --insecure "$@"
+            return $?
+        fi
+    done
+    command curl "$@"
+}
+
+usage() {
+cat << 'HELP'
+CPIP v7.0.0 — Coffee Pot Internet Protocol CLI
+RFC 2324 (HTCPCP) + RFC 7168 (HTCPCP-TEA) + Post-Quantum Crypto + Mesh + Covert + 418
+
+Usage:
+  cpip tui [host] [port]               Launch Terminal UI (default: localhost:4180)
+  cpip status                          Server status
+  cpip brew|pour [coffee|tea] [add]    Start brewing
+  cpip when                            Stop pouring
+  cpip info                            Pot metadata (PROPFIND)
+  cpip 418                            Trigger 418 (brew coffee on teapot)
+  cpip 418-alcohol                     Trigger 418 (alcohol on teapot)
+  cpip additions                       List supported additions
+  cpip config                          Show full node configuration
+  cpip stats                           Show all status at a glance
+  cpip version                         Show server version
+  cpip whoami|id                       Show local node identity
+
+  # Mesh commands
+  cpip mesh status                     Mesh network status (incl. ECC, port hop)
+  cpip mesh peers                      List mesh peers
+  cpip mesh inbox                      Read received messages
+  cpip mesh send <pot|addr> <msg>      Send message via mesh (E2EE by default)
+  cpip mesh send-raw <pot> <msg>       Send without E2EE encryption
+  cpip mesh broadcast <msg>            Broadcast to all peers
+  cpip mesh scan                       Scan for peers
+  cpip mesh routes                     Show routing table
+  cpip mesh queued                     Show store-and-forward queue
+  cpip mesh sat                        Satellite mesh status
+  cpip mesh radio                      Radio / LoRa / packet-radio status
+  cpip mesh mobile                     4G/5G / LTE / WWAN status
+  cpip mesh threat-report              Show community threat report
+  cpip mesh attack-detect status       Check mesh attack detection
+
+  # ECC / Address Book
+  cpip ecc status                      ECC engine + address book status
+  cpip ecc address                     Show this node's ECC address
+  cpip ecc book                        List address book entries
+  cpip ecc resolve <addr>              Resolve ECC address to POT_ID
+
+  # Dead-drop / Thermos
+  cpip deaddrop list                   List dead-drop messages held by this node
+  cpip deaddrop claim <id>             Claim a dead-drop message
+
+  # Covert channel commands
+  cpip covert encode <msg> [dst]       Encode message in additions
+  cpip covert decode <header>          Decode message from header
+  cpip covert brew <msg> [dst]         Brew with hidden message
+  cpip covert status                   Covert channel status
+
+  # Defenses
+  cpip defense status                  418 defense status
+  cpip spoof status                    IP spoofing & proxy rotation status
+  cpip spoof rotate                    Force proxy rotation
+  cpip spoof reload                    Reload proxy list
+  cpip palantir status                 Palantir hardening status
+
+  # IP Spoofing / Proxy Rotation
+  cpip spoof status                    IP spoofing & proxy rotation status
+  cpip spoof rotate                    Force proxy rotation
+  cpip spoof reload                    Reload proxy list
+
+  # Palantir Counter-Surveillance Hardening
+  cpip palantir status                 Palantir hardening status
+  cpip palantir enable                 Enable hardening
+  cpip palantir disable                Disable hardening
+  cpip palantir chaff                  Toggle chaff traffic
+  cpip palantir broadcast              Toggle broadcast-all mode
+  cpip palantir evasion                Activate auto-evasion
+  cpip palantir log                    Show agent log
+
+  # Post-Quantum Crypto
+  cpip crypto pqc-status               Show PQC-SUCI identity status
+  cpip crypto pqc-keys                  Generate PQC identity keys
+  cpip crypto pq-mesh status            PQ-mesh configuration/capability status
+
+  # RFC provider extensions (hardware/services are optional)
+  cpip cell status|scan|history         Cellular scan and learned baseline
+  cpip sdr status|scan|spectrum         Software-defined radio status and scan
+  cpip radio hop status|sequence set    Spectrum hopping configuration
+  cpip assess status|explain|now        Threat scoring and assessment
+  cpip intel status|map|risk-score      Crowdsourced threat intelligence
+  cpip hardware status|test <pin>       GPIO capability and output test
+  cpip sensors status|log|calibrate     Ambient sensor status
+  cpip field status|radio-silence       Field operations controls
+  cpip tamper status|log|test           Tamper event chain
+  cpip deception status|honeypot        Deception mode status and toggle
+  cpip modem status|fw-check|cve-scan   Modem firmware audit
+  cpip ss7 status|log                   SS7/Diameter monitoring status
+  cpip ob-channel list|send             Out-of-band channel capability
+  cpip power status|log                 Power monitoring data
+  cpip em-sec scan|faraday-test         EM-security checks
+  cpip carrier status|register-webhook  Carrier integration status
+  cpip duress status|test|panic-delete  Duress controls
+  cpip evidence status|chain|verify     Forensic evidence chain
+  cpip circumvention status|mode         Circumvention mode status
+  cpip airgap status|qr-send             Air-gap encoding and channel status
+  cpip hygiene status|scan              Device hygiene checks
+
+  # ITF (In The Face) — active network defense
+  cpip itf status                       Full defense posture
+  cpip itf blacklist                    List blacklisted IPs
+  cpip itf whitelist <addr>             Remove an IP from blacklist
+  cpip itf clear                        Clear entire blacklist
+  cpip itf stealth                      Show stealth mode status
+  cpip itf probe <addr>                 Check if an IP is blacklisted
+
+  # Web-of-Trust Identity
+  cpip identity                         List all known identities
+  cpip identity show <pot_id>           Show identity details
+  cpip identity publish                 Publish this node's identity
+  cpip identity vouch <pot_id> [level]  Vouch for a peer (2=marginal,3=full)
+  cpip identity graph                   Show trust graph
+
+  # Distributed DNS
+  cpip dns list                         List all registered names
+  cpip dns register <name>              Register a .pot name
+  cpip dns resolve <name>               Resolve a name to pot_id
+  cpip dns remove <name>                Remove a name registration
+
+  # Group Chat (E2EE)
+  cpip groups                           List groups
+  cpip groups create <name>             Create a new group
+  cpip groups join <group_id>           Join a group
+  cpip groups leave <group_id>          Leave a group
+  cpip groups send <group_id> <msg>     Send a message to a group
+  cpip groups history <group_id>        View group message history
+
+  # Offline Sync
+  cpip sync channels                    List active sync channels
+  cpip sync pending                     Show pending undelivered messages
+  cpip sync send <channel> <msg>        Send a sync message
+  cpip sync clocks                      Show vector clocks
+  cpip sync request <pot_id>            Request sync from a peer
+
+  # Cluster testing
+  cpip cluster start [N]                Start N-node cluster on localhost
+  cpip cluster stop                     Stop all cluster nodes
+  cpip cluster status                   Show cluster health
+  cpip tui [host] [port]                Launch Terminal UI (OpenTUI)
+
+  # Utility commands (Command Line Kung Fu)
+  cpip menu                             Interactive select menu
+  cpip copy <text>                      Copy text to clipboard
+  cpip paste                            Paste from clipboard
+  cpip colors                           Show color palette
+  cpip sysinfo                          System information
+  cpip watch [sec] <cmd>                Watch command output (p.180)
+  cpip cal [MM YYYY]                    Show calendar (p.184)
+  cpip stopwatch                        Time a task (p.185)
+  cpip backup <file>                    Backup file with .bak (p.142)
+
+Environment:
+  CPIP_HOST   Server hostname (default: localhost)
+  CPIP_PORT   Server port     (default: 4180)
+  CPIP_SCHEME http|https (default follows CPIP_SSL; local self-signed TLS is accepted)
+HELP
+}
+
+base_url() {
+    local host="$CPIP_HOST"
+    if [[ "$host" == *:* && "$host" != \[*\] ]]; then host="[$host]"; fi
+    echo "${CPIP_SCHEME}://${host}:${CPIP_PORT}"
+}
+
+cpip_hmac() {
+    local method="$1" path="$2"
+    local key="${CPIP_COVERT_KEY:-}"
+    if [ -z "$key" ]; then return; fi
+    local ts=$(date +%s)
+    local sig=$(printf '%s:%s:%s' "$ts" "$method" "$path" | \
+        openssl dgst -sha256 -hmac "$key" 2>/dev/null | awk '{print $NF}')
+    printf '%s:%s' "$ts" "$sig"
+}
+
+api() {
+    local method="$1"; shift
+    local path="$1"; shift
+    local data="${1:-}"
+    local hmac_header=""
+    local token
+    token=$(cpip_hmac "$method" "$path")
+    if [ -n "$token" ]; then
+        hmac_header="-H X-CPIP-HMAC:${token}"
+    fi
+    if [ -n "$data" ]; then
+        curl -sS -X "$method" -H "Content-Type: application/json" \
+            $hmac_header \
+            -d "$data" "$(base_url)${path}" 2>/dev/null || \
+            die "Cannot connect to $(base_url)"
+    else
+        curl -sS -X "$method" \
+            $hmac_header \
+            "$(base_url)${path}" 2>/dev/null || \
+            die "Cannot connect to $(base_url)"
+    fi
+}
+
+req() {
+    local method="$1"; shift
+    local path="$1"; shift
+    local header="${1:-}"
+    if [ -n "$header" ]; then
+        curl -sS -X "$method" -H "$header" "$(base_url)${path}" 2>/dev/null || \
+            die "Cannot connect to $(base_url)"
+    else
+        curl -sS -X "$method" "$(base_url)${path}" 2>/dev/null || \
+            die "Cannot connect to $(base_url)"
+    fi
+}
+
+req_verbose() {
+    local method="$1"; shift
+    local path="$1"; shift
+    local header="${1:-}"
+    echo ">>> $method $(base_url)${path}"
+    [ -n "$header" ] && echo ">>> $header"
+    echo "---"
+    if [ -n "$header" ]; then
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X "$method" -H "$header" \
+            "$(base_url)${path}" 2>/dev/null || die "Cannot connect to $(base_url)"
+    else
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X "$method" \
+            "$(base_url)${path}" 2>/dev/null || die "Cannot connect to $(base_url)"
+    fi
+}
+
+sub_brew() {
+    local beverage="${2:-tea}"
+    local url="/${beverage}"
+    local header=""
+    if [ $# -ge 3 ]; then
+        header="Accept-Additions: $3"
+    fi
+    echo "Brewing ${beverage}..."
+    [ -n "$header" ] && echo "Additions: $3"
+    echo "---"
+    if [ -n "$header" ]; then
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X BREW -H "$header" \
+            "$(base_url)${url}" 2>/dev/null || \
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X POST -H "$header" \
+            "$(base_url)${url}" 2>/dev/null || \
+        die "Cannot connect to $(base_url)"
+    else
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X BREW \
+            "$(base_url)${url}" 2>/dev/null || \
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X POST \
+            "$(base_url)${url}" 2>/dev/null || \
+        die "Cannot connect to $(base_url)"
+    fi
+}
+
+case "${1:-help}" in
+
+    # ── Terminal UI ─────────────────────────────────────────────────────
+    tui)
+        SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+        CPIP_HOST="${2:-$CPIP_HOST}" CPIP_PORT="${3:-$CPIP_PORT}" \
+            exec python3 "$SCRIPT_DIR/cpip_tui.py"
+        ;;
+
+    # ── HTCPCP Commands ────────────────────────────────────────────────
+    status)
+        echo "Server status:"
+        echo "---"
+        req GET "/"
+        ;;
+
+    brew|pour)
+        shift
+        sub_brew "$@"
+        ;;
+
+    when)
+        echo "Stopping pour..."
+        echo "---"
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X WHEN "$(base_url)/" 2>/dev/null || \
+            die "Cannot connect to $(base_url)"
+        ;;
+
+    info)
+        echo "Pot metadata:"
+        echo "---"
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X PROPFIND "$(base_url)/" 2>/dev/null || \
+            die "Cannot connect to $(base_url)"
+        ;;
+
+    418)
+        echo "Triggering 418 I'm a teapot (brewing coffee on a teapot)..."
+        echo "---"
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X BREW "$(base_url)/coffee" 2>/dev/null || \
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X POST "$(base_url)/coffee" 2>/dev/null || \
+            die "Cannot connect to $(base_url)"
+        ;;
+
+    418-alcohol)
+        echo "Triggering 418 I'm a teapot (alcohol on a teapot)..."
+        echo "---"
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X BREW \
+            -H "Accept-Additions: alcohol;variety=rum" "$(base_url)/tea" 2>/dev/null || \
+        curl -sS -w "\n---\nHTTP %{http_code}\n" -X POST \
+            -H "Accept-Additions: alcohol;variety=rum" "$(base_url)/tea" 2>/dev/null || \
+            die "Cannot connect to $(base_url)"
+        ;;
+
+    additions)
+        echo "Supported addition types (RFC 2324 §2.2.2 + RFC 7168):"
+        echo ""
+        echo "  Name      Category    Varieties"
+        echo "  ----      --------    ----------"
+        echo "  milk      dairy        cream, half-and-half, whole, part-skim, skim, non-dairy"
+        echo "  syrup     sweetener    vanilla, caramel, almond, hazelnut, chocolate"
+        echo "  sugar     sweetener    white, brown, raw, honey, artificial"
+        echo "  spice     flavoring    cinnamon, cardamom, nutmeg, clove"
+        echo "  alcohol   alcohol      whisky, rum, kahlua, aquavit, brandy (hyper-text only)"
+        ;;
+
+    version)
+        echo "CPIP / HTCPCP version:"
+        echo "---"
+        curl -sS -I "$(base_url)/" 2>/dev/null | grep -i "^server:" || \
+            api GET "/cpip/config" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('version','?'))" 2>/dev/null || \
+            echo "unknown"
+        ;;
+
+    whoami|id)
+        echo "This node:"
+        echo "---"
+        api GET "/cpip/config" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'POT_ID:   {d.get(\"pot_id\",\"?\")}')
+print(f'Address:  {d.get(\"node_address\",\"?\")}')
+print(f'Hostname: {d.get(\"hostname\",\"?\")}')
+print(f'Device:   {d.get(\"device\",\"?\")}')
+print(f'Version:  {d.get(\"version\",\"?\")}')
+" 2>/dev/null || api GET "/cpip/config"
+        ;;
+
+    config)
+        echo "Node configuration:"
+        echo "---"
+        api GET "/cpip/config" | python3 -m json.tool 2>/dev/null || api GET "/cpip/config"
+        ;;
+
+    stats)
+        echo "=== CPIP Stats ==="
+        echo "---"
+        echo "--- Node ---"
+        api GET "/cpip/config" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'  POT_ID:   {d.get(\"pot_id\",\"?\")}')
+print(f'  Address:  {d.get(\"node_address\",\"?\")}')
+print(f'  Hostname: {d.get(\"hostname\",\"?\")}')
+print(f'  Device:   {d.get(\"device\",\"?\")}')
+print(f'  Version:  {d.get(\"version\",\"?\")}')
+print(f'  Mesh:     {\"enabled\" if d.get(\"mesh_enabled\") else \"disabled\"} (port {d.get(\"mesh_port\",\"?\")})')
+print(f'  Covert:   {\"enabled\" if d.get(\"covert_enabled\") else \"disabled\"}')
+print(f'  Thermos:  {\"enabled\" if d.get(\"thermos_enabled\") else \"disabled\"}')
+" 2>/dev/null
+        echo ""
+        echo "--- Mesh ---"
+        api GET "/cpip/mesh/status" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+peers = d.get('peers', {})
+inbox = d.get('inbox', [])
+print(f'  Peers:    {len(peers)}')
+print(f'  Inbox:    {len(inbox)} message(s)')
+print(f'  Hops:     {d.get(\"max_hops\",0)}')
+print(f'  Stealth:  {\"ON\" if d.get(\"stealth\") else \"OFF\"}')
+" 2>/dev/null
+        echo ""
+        echo "--- Satellite ---"
+        api GET "/cpip/mesh/sat" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'  Status:   {\"ON\" if d.get(\"enabled\") else \"OFF\"}')
+if d.get('enabled'):
+    print(f'  Port:     {d.get(\"port\",\"?\")}')
+    print(f'  Peers:    {d.get(\"peers_known\",0)}')
+    print(f'  Relay:    {\"yes\" if d.get(\"relay\") else \"no\"}')
+" 2>/dev/null
+        echo ""
+        echo "--- Radio ---"
+        api GET "/cpip/mesh/radio" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'  Status:   {\"ON\" if d.get(\"enabled\") else \"OFF\"}')
+if d.get('enabled'):
+    print(f'  Mode:     {d.get(\"mode\",\"?\")}')
+    freq = d.get(\"frequency\", 0)
+    if freq and isinstance(freq, (int, float)):
+        print(f'  Freq:     {freq/1000000:.3f} MHz')
+    print(f'  SF:       {d.get(\"sf\",\"?\")}')
+" 2>/dev/null
+        echo ""
+        echo "--- Mobile ---"
+        api GET "/cpip/mesh/mobile" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'  Status:   {\"ON\" if d.get(\"enabled\") else \"OFF\"}')
+if d.get('enabled'):
+    print(f'  Port:     {d.get(\"port\",\"?\")}')
+    print(f'  IFace:    {d.get(\"interface\",\"?\")}')
+    print(f'  Peers:    {d.get(\"peers_known\",0)}')
+" 2>/dev/null
+        ;;
+
+    # ── Mesh Commands ──────────────────────────────────────────────────
+    mesh)
+        case "${2:-status}" in
+            status)
+                echo "Mesh network status (ECC + port hop + keep warm):"
+                echo "---"
+                api GET "/cpip/mesh/status" | python3 -m json.tool 2>/dev/null || \
+                    api GET "/cpip/mesh/status"
+                ;;
+            peers)
+                echo "Mesh peers:"
+                echo "---"
+                api GET "/cpip/mesh/peers"
+                ;;
+            inbox)
+                echo "Mesh inbox (E2EE messages auto-decrypted at server):"
+                echo "---"
+                api GET "/cpip/mesh/inbox" | python3 -m json.tool 2>/dev/null || \
+                    api GET "/cpip/mesh/inbox"
+                ;;
+            send)
+                if [ $# -lt 4 ]; then
+                    die "Usage: cpip mesh send <pot_id_or_address> <message>"
+                fi
+                local dst="$3"
+                local msg="$4"
+                echo "Sending E2EE message to ${dst}..."
+                echo "---"
+                api POST "/cpip/mesh/send" "{\"dst\":\"${dst}\",\"data\":\"${msg}\"}"
+                ;;
+            send-raw)
+                if [ $# -lt 4 ]; then
+                    die "Usage: cpip mesh send-raw <pot_id> <message>"
+                fi
+                local dst="$3"
+                local msg="$4"
+                echo "Sending plaintext message to ${dst} (no E2EE)..."
+                echo "---"
+                api POST "/cpip/mesh/send" "{\"dst\":\"${dst}\",\"data\":\"${msg}\",\"e2ee\":false}"
+                ;;
+            broadcast)
+                if [ $# -lt 3 ]; then
+                    die "Usage: cpip mesh broadcast <message>"
+                fi
+                local msg="$3"
+                echo "Broadcasting message..."
+                echo "---"
+                api POST "/cpip/mesh/broadcast" "{\"data\":\"${msg}\"}"
+                ;;
+            scan)
+                echo "Scanning mesh for peers..."
+                echo "---"
+                api GET "/cpip/mesh/peers"
+                ;;
+            routes)
+                echo "Mesh routing table:"
+                echo "---"
+                api GET "/cpip/mesh/routes"
+                ;;
+            sat)
+                echo "Satellite mesh status:"
+                echo "---"
+                api GET "/cpip/mesh/sat" | python3 -m json.tool 2>/dev/null || \
+                    api GET "/cpip/mesh/sat"
+                ;;
+            radio)
+                echo "Radio / LoRa / packet-radio status:"
+                echo "---"
+                api GET "/cpip/mesh/radio" | python3 -m json.tool 2>/dev/null || \
+                    api GET "/cpip/mesh/radio"
+                ;;
+            mobile)
+                echo "Mobile broadband (4G/5G / LTE / WWAN) status:"
+                echo "---"
+                api GET "/cpip/mesh/mobile" | python3 -m json.tool 2>/dev/null || \
+                    api GET "/cpip/mesh/mobile"
+                ;;
+            queued)
+                echo "Store-and-forward queue:"
+                echo "---"
+                api GET "/cpip/mesh/queued" 2>/dev/null | python3 -m json.tool 2>/dev/null || \
+                    api GET "/cpip/mesh/queued" 2>/dev/null || echo "(no queued endpoint or empty)"
+                ;;
+            threat-report)
+                echo "Threat Report:"
+                echo "---"
+                api GET "/cpip/intel/global-map" 2>/dev/null | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+print(f'Threats reported: {len(data)}')
+for f in data[:10]:
+    print(f'  {f.get(\"cell_hash\",\"?\")[:12]}... @ {f.get(\"lat\",\"?\")},{f.get(\"lon\",\"?\")}  ({f.get(\"count\",0)} reports)')
+" 2>/dev/null || echo "No threat data"
+                ;;
+            attack-detect)
+                case "${3:-status}" in
+                    status)
+                        echo "Mesh Attack Detection:"
+                        echo "---"
+                        api GET "/cpip/mesh-security/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Peers known: {d.get(\"known_peers\",0)}')
+print(f'Threats:     {d.get(\"active_threats\",0)}')
+" 2>/dev/null || echo "Mesh security not available"
+                        ;;
+                    *)
+                        die "Unknown attack-detect command: $3"
+                        ;;
+                esac
+                ;;
+            *)
+                die "Unknown mesh command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── ECC / Address Book ─────────────────────────────────────────────
+    ecc)
+        case "${2:-status}" in
+            status)
+                echo "ECC engine status:"
+                echo "---"
+                api GET "/cpip/mesh/status" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+ecc = d.get('ecc', {})
+print(f'Algorithm:     {ecc.get(\"algorithm\")}')
+print(f'Constant-time: {ecc.get(\"constant_time\")}')
+print(f'Node address:  {ecc.get(\"node_address\")}')
+print(f'Pubkey:        {(ecc.get(\"node_pubkey\") or \"\")[:32]}...')
+print(f'Port hopping:  {d.get(\"port_hopping\")}')
+print(f'Keep warm:     {d.get(\"keep_warm\")}')
+" 2>/dev/null || api GET "/cpip/mesh/status"
+                ;;
+            address)
+                echo "This node's ECC address:"
+                echo "---"
+                api GET "/cpip/config" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(d.get('node_address', 'unknown'))
+" 2>/dev/null
+                ;;
+            book)
+                echo "Address book (ECC address → POT_ID):"
+                echo "---"
+                api GET "/cpip/mesh/status" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+ab = d.get('address_book', {})
+if not ab:
+    print('(empty)')
+else:
+    for addr, info in ab.items():
+        print(f'  {addr}  →  {info.get(\"pot_id\",\"?\")}  ({info.get(\"hostname\",\"?\")})')
+" 2>/dev/null
+                ;;
+            resolve)
+                if [ $# -lt 3 ]; then
+                    die "Usage: cpip ecc resolve <address>"
+                fi
+                local addr="$3"
+                echo "Resolving ECC address:"
+                echo "---"
+                api GET "/cpip/config" > /dev/null  # ensure connected
+                api GET "/cpip/mesh/status" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+ab = d.get('address_book', {})
+target = '$addr'
+entry = ab.get(target)
+if entry:
+    print(f'  Address: {target}')
+    print(f'  POT_ID:  {entry.get(\"pot_id\")}')
+    print(f'  Host:    {entry.get(\"hostname\")}')
+else:
+    print(f'  Unknown address: {target}')
+    print('  (address book has:', ', '.join(ab.keys()) or 'nothing)')
+" 2>/dev/null
+                ;;
+            *)
+                die "Unknown ecc command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Dead-drop / Thermos ────────────────────────────────────────────
+    deaddrop)
+        case "${2:-list}" in
+            list)
+                echo "Dead-drop messages held by this node:"
+                echo "---"
+                api GET "/cpip/mesh/deaddrop?action=list"
+                ;;
+            claim)
+                if [ $# -lt 3 ]; then
+                    die "Usage: cpip deaddrop claim <message_id>"
+                fi
+                local mid="$3"
+                echo "Claiming dead-drop message ${mid}..."
+                echo "---"
+                api POST "/cpip/mesh/deaddrop/claim" "{\"message_id\":\"${mid}\"}"
+                ;;
+            *)
+                die "Unknown deaddrop command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Covert Commands ────────────────────────────────────────────────
+    covert)
+        case "${2:-status}" in
+            encode)
+                if [ $# -lt 3 ]; then
+                    die "Usage: cpip covert encode <message> [dst_pot] [--ecc]"
+                fi
+                local msg="$3"
+                local dst="${4:-}"
+                local ecc_flag="${5:-}"
+                local data="{\"message\":\"${msg}\"}"
+                [ -n "$dst" ] && data="{\"message\":\"${msg}\",\"dst\":\"${dst}\"}"
+                [ "$ecc_flag" = "--ecc" ] && data=$(echo "$data" | python3 -c "import sys,json; d=json.load(sys.stdin); d['ecc']=True; print(json.dumps(d))")
+                echo "Encoding covert message..."
+                echo "---"
+                api POST "/cpip/mesh/encode" "$data" | python3 -m json.tool 2>/dev/null || \
+                    api POST "/cpip/mesh/encode" "$data"
+                ;;
+            decode)
+                if [ $# -lt 3 ]; then
+                    die "Usage: cpip covert decode <header_value>"
+                fi
+                local header="$3"
+                echo "Decoding covert message from header..."
+                echo "---"
+                api POST "/cpip/mesh/decode" "{\"accept_additions\":\"${header}\"}"
+                ;;
+            brew)
+                if [ $# -lt 3 ]; then
+                    die "Usage: cpip covert brew <message> [dst_pot]"
+                fi
+                msg="$3"
+                dst="${4:-}"
+                data="{\"message\":\"${msg}\"}"
+                [ -n "$dst" ] && data="{\"message\":\"${msg}\",\"dst\":\"${dst}\"}"
+                echo "Brewing with covert message..."
+                echo "---"
+                encoded=$(api POST "/cpip/mesh/encode" "$data" 2>/dev/null || die "Failed to encode")
+                header_val=$(echo "$encoded" | python3 -c "import sys,json; print(json.load(sys.stdin).get('accept_additions_header',''))" 2>/dev/null)
+                if [ -z "$header_val" ]; then
+                    die "Failed to get covert additions header"
+                fi
+                echo "Covert header: $header_val"
+                echo ""
+                curl -sS -w "\n---\nHTTP %{http_code}\n" -X BREW \
+                    -H "Accept-Additions: ${header_val}" \
+                    "$(base_url)/tea" 2>/dev/null || \
+                curl -sS -w "\n---\nHTTP %{http_code}\n" -X POST \
+                    -H "Accept-Additions: ${header_val}" \
+                    "$(base_url)/tea" 2>/dev/null || \
+                die "Cannot connect to $(base_url)"
+                ;;
+            status)
+                echo "Covert channel status:"
+                echo "---"
+                api GET "/cpip/mesh/status"
+                ;;
+            *)
+                die "Unknown covert command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Defense ─────────────────────────────────────────────────────────
+    defense)
+        case "${2:-status}" in
+            status)
+                echo "418 I'm a Teapot defense status:"
+                echo "---"
+                api GET "/cpip/mesh/status" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+defense = d.get('defense', {})
+print(f'418 active:     {defense.get(\"418_teapot\")}')
+print(f'Blacklisted:    {defense.get(\"blacklisted_addrs\")} addresses')
+print(f'Port hopping:   {d.get(\"port_hopping\")}')
+print(f'Keep warm:      {d.get(\"keep_warm\")}')
+" 2>/dev/null || api GET "/cpip/mesh/status"
+                ;;
+            *)
+                die "Unknown defense command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Palantir Counter-Surveillance Hardening ──────────────────────
+    palantir)
+        case "${2:-status}" in
+            status)
+                echo "Palantir Counter-Surveillance Hardening:"
+                echo "---"
+                api GET "/cpip/palantir" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Enabled:     {d.get(\"enabled\")}')
+print(f'Mode:        {d.get(\"mode\",\"?\")}')
+print(f'Chaff:       {d.get(\"chaff\",\"?\")}')
+print(f'Mix Delay:   {d.get(\"mix_delay\",0)}s')
+print(f'Fixed Size:  {d.get(\"fixed_size\",0)}B')
+print(f'Broadcast:   {d.get(\"broadcast_all\",\"?\")}')
+print(f'Cover Bps:   {d.get(\"cover_bps\",0)}')
+print(f'ID Epoch:    {d.get(\"identity_epoch\",0)}')
+print(f'Mix Queue:   {d.get(\"mix_queue\",0)} pending')
+log = d.get('agent_log', [])
+if log:
+    print(f'Agent Log ({len(log)} entries):')
+    for e in log[-5:]:
+        print(f'  [{e.get(\"time\",\"?\")}] {e.get(\"msg\",\"?\")}')
+" 2>/dev/null || api GET "/cpip/palantir"
+                ;;
+            enable)
+                echo "Enabling Palantir hardening..."
+                api POST "/cpip/palantir" "{\"action\":\"enable\"}"
+                ;;
+            disable)
+                echo "Disabling Palantir hardening..."
+                api POST "/cpip/palantir" "{\"action\":\"disable\"}"
+                ;;
+            chaff)
+                echo "Toggling chaff traffic..."
+                api POST "/cpip/palantir" "{\"action\":\"chaff_on\"}"
+                ;;
+            broadcast)
+                echo "Toggling broadcast-all mode..."
+                api POST "/cpip/palantir" "{\"action\":\"broadcast_on\"}"
+                ;;
+            evasion)
+                echo "Activating auto-evasion..."
+                api POST "/cpip/palantir" "{\"action\":\"evasion\"}"
+                ;;
+            log)
+                api GET "/cpip/palantir" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+for e in d.get('agent_log', []):
+    print(f'[{e.get(\"time\",\"?\")}] {e.get(\"msg\",\"?\")}')
+" 2>/dev/null
+                ;;
+            *)
+                die "Unknown palantir command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── IP Spoofing / Proxy Rotation ──────────────────────────────────
+    spoof)
+        case "${2:-status}" in
+            status)
+                echo "IP Spoofing & Proxy Rotation status:"
+                echo "---"
+                api GET "/cpip/spoof" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Spoofing:   {\"ON\" if d.get(\"spoof_enabled\") else \"OFF\"}')
+print(f'Mode:       {d.get(\"mode\",\"?\")}')
+print(f'Tor:        {\"available\" if d.get(\"tor_available\") else \"not running\"}')
+print(f'Proxies:    {d.get(\"proxy_count\",0)} loaded')
+print(f'Source IPs: {d.get(\"source_ip_count\",0)} ({len(d.get(\"source_ips\",[]))})')
+proxies = d.get('proxies', [])
+if proxies:
+    for p in proxies[:5]:
+        print(f'  {p}')
+" 2>/dev/null || api GET "/cpip/spoof"
+                ;;
+            rotate)
+                echo "Rotating proxy..."
+                api POST "/cpip/spoof" "{\"action\":\"rotate\"}"
+                ;;
+            reload)
+                echo "Reloading proxy list..."
+                api POST "/cpip/spoof" "{\"action\":\"reload\"}"
+                ;;
+            *)
+                die "Unknown spoof command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── ITF (In The Face) — active network defense ────────────────────
+    itf)
+        case "${2:-status}" in
+            status)
+                echo "ITF Defense Posture:"
+                echo "---"
+                api GET "/cpip/defense" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'418 Teapot:    {\"ACTIVE\" if d.get(\"418_teapot\") else \"disabled\"}')
+print(f'Stealth:       {\"ON\" if d.get(\"stealth\") else \"OFF\"}')
+print(f'Port hop:      {\"ON\" if d.get(\"port_hopping\") else \"OFF\"}')
+print(f'Hop interval:  {d.get(\"hop_interval\",0)}s')
+print(f'Latent ports:  {d.get(\"latent_ports\",[])}')
+print(f'Blacklisted:   {d.get(\"blacklisted_addrs\",0)} address(es)')
+" 2>/dev/null || api GET "/cpip/defense"
+                ;;
+            blacklist)
+                echo "Blacklisted addresses:"
+                echo "---"
+                api GET "/cpip/defense" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+bl = d.get('blacklist', [])
+if bl:
+    for addr in bl:
+        print(f'  {addr}')
+else:
+    print('(empty — no addresses blacklisted)')
+print(f'Total: {len(bl)}')
+" 2>/dev/null || api GET "/cpip/defense"
+                ;;
+            whitelist)
+                if [ $# -lt 3 ]; then
+                    die "Usage: cpip itf whitelist <ip_address>"
+                fi
+                addr="$3"
+                echo "Removing ${addr} from blacklist..."
+                echo "---"
+                api POST "/cpip/defense" "{\"action\":\"whitelist\",\"addr\":\"${addr}\"}"
+                ;;
+            clear)
+                echo "Clearing entire blacklist..."
+                echo "---"
+                api POST "/cpip/defense" "{\"action\":\"clear\"}"
+                ;;
+            stealth)
+                echo "Stealth mode status:"
+                echo "---"
+                api GET "/cpip/defense" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Stealth: {\"ON (no broadcast heartbeats)\" if d.get(\"stealth\") else \"OFF (broadcast enabled)\"}')
+print(f'Port hop: {\"ON\" if d.get(\"port_hopping\") else \"OFF\"}')
+" 2>/dev/null || api GET "/cpip/defense"
+                ;;
+            probe)
+                if [ $# -lt 3 ]; then
+                    die "Usage: cpip itf probe <ip_address>"
+                fi
+                addr="$3"
+                echo "Checking ${addr}:"
+                echo "---"
+                api GET "/cpip/defense" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+target = '$addr'
+bl = d.get('blacklist', [])
+if target in bl:
+    print(f'  {target} → BLACKLISTED (418 teapot response)')
+else:
+    print(f'  {target} → NOT blacklisted (allowed)')
+" 2>/dev/null || api GET "/cpip/defense"
+                ;;
+            *)
+                die "Unknown itf command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Identity / Web-of-Trust ────────────────────────────────────────
+    identity)
+        case "${2:-list}" in
+            list)
+                echo "Known identities:"
+                echo "---"
+                api GET "/cpip/identity" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+trust_names = {0:'Unknown',1:'Seen',2:'Marginal',3:'Full',4:'Ultimate'}
+for pid, info in d.items():
+    t = info.get('trust_level', 0)
+    print(f'  {pid}  [{trust_names.get(t, str(t))}]')
+if not d:
+    print('  (none)')
+" 2>/dev/null || api GET "/cpip/identity"
+                ;;
+            show)
+                [ $# -lt 3 ] && die "Usage: cpip identity show <pot_id>"
+                api GET "/cpip/identity/$3" | python3 -m json.tool 2>/dev/null || api GET "/cpip/identity/$3"
+                ;;
+            publish)
+                echo "Publishing identity to mesh..."
+                api POST "/cpip/identity/publish" "{}"
+                ;;
+            vouch)
+                [ $# -lt 3 ] && die "Usage: cpip identity vouch <pot_id> [level]"
+                level="${4:-2}"
+                echo "Vouching for $3 (level $level)..."
+                api POST "/cpip/identity/trust" "{\"target\":\"$3\",\"trust_level\":$level}"
+                ;;
+            graph)
+                echo "Trust graph:"
+                echo "---"
+                api GET "/cpip/identity/trust-graph" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+edges = d.get('edges', [])
+nodes = d.get('nodes', {})
+print(f'  Nodes: {len(nodes)}  Edges: {len(edges)}')
+for e in edges:
+    print(f'  {e[\"from\"]} --[{e[\"level\"]}]--> {e[\"to\"]}')
+if not edges:
+    print('  (no trust edges)')
+" 2>/dev/null || api GET "/cpip/identity/trust-graph"
+                ;;
+            *)
+                die "Unknown identity command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Distributed DNS ────────────────────────────────────────────────
+    dns)
+        case "${2:-list}" in
+            list)
+                echo "Name registry:"
+                echo "---"
+                api GET "/cpip/dns" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+for name, rec in d.items():
+    print(f'  {name}  →  {rec.get(\"pot_id\",\"?\")}  (seq {rec.get(\"sequence\",0)})')
+if not d:
+    print('  (no registrations)')
+" 2>/dev/null || api GET "/cpip/dns"
+                ;;
+            register)
+                [ $# -lt 3 ] && die "Usage: cpip dns register <name>"
+                echo "Registering name $3..."
+                api POST "/cpip/dns/register" "{\"name\":\"$3\"}"
+                ;;
+            resolve)
+                [ $# -lt 3 ] && die "Usage: cpip dns resolve <name>"
+                echo "Resolving $3..."
+                api POST "/cpip/dns/resolve" "{\"name\":\"$3\"}" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+if 'error' in d:
+    print(f'  Error: {d[\"error\"]}')
+else:
+    print(f'  Name:      {d.get(\"name\")}')
+    print(f'  Pot ID:    {d.get(\"pot_id\")}')
+    print(f'  Expires:   {d.get(\"expires\",\"?\")}')
+    print(f'  Sequence:  {d.get(\"sequence\",0)}')
+" 2>/dev/null || api POST "/cpip/dns/resolve" "{\"name\":\"$3\"}"
+                ;;
+            remove)
+                [ $# -lt 3 ] && die "Usage: cpip dns remove <name>"
+                echo "Removing $3..."
+                api POST "/cpip/dns/remove" "{\"name\":\"$3\"}"
+                ;;
+            *)
+                die "Unknown dns command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Group Chat ─────────────────────────────────────────────────────
+    groups)
+        case "${2:-list}" in
+            list)
+                echo "Groups:"
+                echo "---"
+                api GET "/cpip/groups" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+groups = d.get('groups', [])
+for g in groups:
+    print(f'  {g[\"id\"]}  {g[\"name\"]}  ({g[\"members\"]} members, v{g[\"key_version\"]})')
+if not groups:
+    print('  (no groups)')
+" 2>/dev/null || api GET "/cpip/groups"
+                ;;
+            create)
+                [ $# -lt 3 ] && die "Usage: cpip groups create <name>"
+                echo "Creating group '$3'..."
+                api POST "/cpip/groups/create" "{\"name\":\"$3\"}"
+                ;;
+            join)
+                [ $# -lt 3 ] && die "Usage: cpip groups join <group_id>"
+                echo "Joining group $3..."
+                api POST "/cpip/groups/join" "{\"group_id\":\"$3\"}"
+                ;;
+            leave)
+                [ $# -lt 3 ] && die "Usage: cpip groups leave <group_id>"
+                echo "Leaving group $3..."
+                api POST "/cpip/groups/leave" "{\"group_id\":\"$3\"}"
+                ;;
+            send)
+                [ $# -lt 4 ] && die "Usage: cpip groups send <group_id> <message>"
+                echo "Sending to group $3..."
+                api POST "/cpip/groups/send" "{\"group_id\":\"$3\",\"message\":\"$4\"}"
+                ;;
+            history)
+                [ $# -lt 3 ] && die "Usage: cpip groups history <group_id>"
+                echo "Message history for $3:"
+                echo "---"
+                api POST "/cpip/groups/$3/messages" '{"since":0}' | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+msgs = d.get('messages', [])
+for m in msgs:
+    ts = m.get('timestamp', 0)
+    from datetime import datetime
+    t = datetime.fromtimestamp(ts).strftime('%H:%M:%S') if ts else '?'
+    print(f'  [{t}] {m.get(\"sender\",\"?\")}: {m.get(\"payload\",(\"(encrypted)\"))}')
+if not msgs:
+    print('  (no messages)')
+" 2>/dev/null || api POST "/cpip/groups/$3/messages" '{"since":0}'
+                ;;
+            *)
+                die "Unknown groups command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Offline Sync ───────────────────────────────────────────────────
+    sync)
+        case "${2:-channels}" in
+            channels)
+                echo "Sync channels:"
+                echo "---"
+                api GET "/cpip/sync/channels" | python3 -m json.tool 2>/dev/null || api GET "/cpip/sync/channels"
+                ;;
+            pending)
+                echo "Pending messages:"
+                echo "---"
+                api GET "/cpip/sync/pending" | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+msgs = d.get('messages', [])
+for m in msgs:
+    print(f'  [{m.get(\"id\")}] {m.get(\"channel\")} from {m.get(\"sender\")}: {m.get(\"payload\",\"\")[:60]}')
+print(f'Total: {d.get(\"count\",0)}')
+" 2>/dev/null || api GET "/cpip/sync/pending"
+                ;;
+            send)
+                [ $# -lt 4 ] && die "Usage: cpip sync send <channel> <message>"
+                echo "Sending to channel $3..."
+                api POST "/cpip/sync/send" "{\"channel\":\"$3\",\"payload\":\"$4\"}"
+                ;;
+            clocks)
+                echo "Vector clocks:"
+                echo "---"
+                api GET "/cpip/sync/clocks" | python3 -m json.tool 2>/dev/null || api GET "/cpip/sync/clocks"
+                ;;
+            request)
+                [ $# -lt 3 ] && die "Usage: cpip sync request <pot_id>"
+                echo "Requesting sync from $3..."
+                api POST "/cpip/sync/request" "{\"peer_id\":\"$3\"}"
+                ;;
+            *)
+                die "Unknown sync command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Cluster ────────────────────────────────────────────────────────
+    cluster)
+        SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+        if [ "$2" = "connect" ]; then
+            exec "${SCRIPT_DIR}/cluster.sh" "${2:-help}" "${3:-}"
+        else
+            exec "${SCRIPT_DIR}/cluster.sh" "${2:-help}" "${3:-3}"
+        fi
+        ;;
+
+    # ── Utility Commands (Command Line Kung Fu) ─────────────────────────
+    menu)
+        echo -e "${CYAN}CPIP Interactive Menu${NC}"
+        echo "────────────────────────────────────────"
+        PS3="${GREEN}Select option [1-8]:${NC} "
+        select opt in "Status" "Brew Coffee" "Brew Tea" "Mesh Peers" "Mesh Inbox" "Covert Status" "Defense Status" "Quit"; do
+            case "$opt" in
+                "Status")       cpip status ;;
+                "Brew Coffee")  cpip brew coffee ;;
+                "Brew Tea")     cpip brew tea ;;
+                "Mesh Peers")   cpip mesh peers ;;
+                "Mesh Inbox")   cpip mesh inbox ;;
+                "Covert Status") cpip covert status ;;
+                "Defense Status") cpip defense status ;;
+                "Quit")         break ;;
+                *)              warn "Invalid option" ;;
+            esac
+        done
+        ;;
+
+    copy)
+        require_args 1 "$@"
+        if clip_copy "$2"; then
+            ok "Copied to clipboard"
+        else
+            warn "No clipboard tool found (install xclip, xsel, or wl-clipboard)"
+            echo "$2"
+        fi
+        ;;
+
+    paste)
+        if result=$(clip_paste 2>/dev/null); then
+            echo "$result"
+        else
+            warn "No clipboard tool found (install xclip, xsel, or wl-clipboard)"
+        fi
+        ;;
+
+    colors)
+        echo -e "${RED}RED${NC}  ${GREEN}GREEN${NC}  ${YELLOW}YELLOW${NC}  ${BLUE}BLUE${NC}  ${CYAN}CYAN${NC}  ${BOLD}BOLD${NC}"
+        echo ""
+        echo "Color codes for scripts:"
+        echo -e "  RED='\\033[0;31m'     GREEN='\\033[0;32m'   YELLOW='\\033[1;33m'"
+        echo -e "  BLUE='\\033[0;34m'    CYAN='\\033[0;36m'    BOLD='\\033[1m'"
+        echo -e "  NC='\\033[0m'"
+        ;;
+
+    sysinfo)
+        echo -e "${CYAN}System Information${NC}"
+        echo "────────────────────────────────────────"
+        echo "  Hostname:   $(hostname)"
+        echo "  Kernel:     $(uname -r)"
+        echo "  Arch:       $(uname -m)"
+        echo "  Bits:       $(getconf LONG_BIT)"
+        echo "  Uptime:     $(uptime -p 2>/dev/null || uptime)"
+        echo "  Date:       $(date)"
+        echo "  Timezone:   $(date +%Z)"
+        echo "  CPU:        $(nproc 2>/dev/null || echo '?') cores"
+        echo "  Memory:     $(free -h 2>/dev/null | awk '/Mem:/{print $2}' || echo '?')"
+        echo "  Disk:       $(df -h / 2>/dev/null | awk 'NR==2{print $2 " total, " $4 " free"}' || echo '?')"
+        echo "  Public IP:  $(curl -s --connect-timeout 3 ifconfig.me 2>/dev/null || echo '(offline)')"
+        echo "  Local IP:   $(hostname -I 2>/dev/null | awk '{print $1}' || echo '?')"
+        ;;
+
+    watch)
+        require_args 1 "$@"
+        shift
+        local interval="${1:-2}"
+        shift
+        echo -e "${CYAN}Watching: $* (every ${interval}s — Ctrl+C to stop)${NC}"
+        echo "────────────────────────────────────────"
+        while true; do
+            clear
+            echo -e "${CYAN}[$(date +%H:%M:%S)]${NC} $*"
+            echo "────────────────────────────────────────"
+            "$@" 2>/dev/null || warn "Command failed"
+            sleep "$interval"
+        done
+        ;;
+
+    cal)
+        echo -e "${CYAN}$(date '+%B %Y')${NC}"
+        echo "────────────────────────────────────────"
+        if command -v cal &>/dev/null; then
+            cal "${2:-}" "${3:-}" 2>/dev/null || cal
+        else
+            python3 -c "
+import calendar, datetime
+m = int('${2:-$(date +%-m)}') if '${2:-}' else datetime.date.today().month
+y = int('${3:-$(date +%Y)}') if '${3:-}' else datetime.date.today().year
+print(calendar.month(y, m))
+"
+        fi
+        ;;
+
+    stopwatch)
+        echo -e "${CYAN}Stopwatch started. Press Enter to stop.${NC}"
+        local start_time=$SECONDS
+        read -r
+        local elapsed=$((SECONDS - start_time))
+        local mins=$((elapsed / 60))
+        local secs=$((elapsed % 60))
+        echo -e "${GREEN}Elapsed: ${mins}m ${secs}s${NC}"
+        ;;
+
+    backup)
+        require_args 1 "$@"
+        local file="$2"
+        [ ! -f "$file" ] && die "File not found: $file"
+        cp "$file"{,.bak}
+        ok "Backup created: ${file}.bak"
+        ;;
+
+    # ═══════════════════════════════════════════════════════════════════
+    # v6 — Cellular Immunity / Project Faraday commands
+    # ═══════════════════════════════════════════════════════════════════
+
+    # ── Cellular (AntiStingray v2) ─────────────────────────────────────
+    cell)
+        case "${2:-status}" in
+            status)
+                echo "Cellular Status (AntiStingray v2):"
+                echo "---"
+                api GET "/cpip/cell/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Threat:  {d.get(\"threat_label\",\"?\")} ({d.get(\"threat_level\",0)})')
+print(f'Source:  {d.get(\"source\",\"?\")}')
+print(f'Scans:   {d.get(\"scan_count\",0)}')
+sv = d.get('serving') or {}
+if sv:
+    print(f'Operator: {sv.get(\"operator\",\"?\")} ({sv.get(\"mcc\",\"?\")}/{sv.get(\"mnc\",\"?\")})')
+    print(f'RAT:      {sv.get(\"rat\",\"?\")}')
+    print(f'Signal:   {sv.get(\"rssi\",\"?\")}%')
+    print(f'RSRP:     {sv.get(\"rsrp\",\"?\")}')
+    print(f'RSRQ:     {sv.get(\"rsrq\",\"?\")}')
+    print(f'Cell ID:  {sv.get(\"cell_id\",\"?\")}')
+    print(f'TAC/LAC:  {sv.get(\"tac\",\"?\")}/{sv.get(\"lac\",\"?\")}')
+    ta = sv.get('timing_advance', -1)
+    print(f'TA:       {ta if ta>=0 else \"N/A\"}')
+alerts = d.get('recent_alerts', [])
+if alerts:
+    print(f'Alerts ({len(alerts)}):')
+    for a in alerts[-5:]:
+        print(f'  [{a.get(\"time\",\"?\")}] {a.get(\"message\",\"?\")}')
+" 2>/dev/null || echo "Cellular provider not available"
+                ;;
+            scan)
+                echo "Triggering cellular scan..."
+                api POST "/cpip/cell/scan" "{}" 2>/dev/null || echo "Scan triggered"
+                ;;
+            history)
+                api GET "/cpip/cell/history" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "No history"
+                ;;
+            baseline-reset)
+                echo "Resetting cellular baselines..."
+                api POST "/cpip/cell/baseline-reset" "{}" 2>/dev/null || echo "Baseline reset"
+                ;;
+            *)
+                die "Unknown cell command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── SDR Provider ──────────────────────────────────────────────────
+    sdr)
+        case "${2:-status}" in
+            status)
+                echo "SDR Provider status:"
+                echo "---"
+                api GET "/cpip/sdr/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Enabled:  {d.get(\"enabled\",\"?\")}')
+print(f'Device:   {d.get(\"device\",\"?\")}')
+print(f'Bands:    {d.get(\"bands\",\"?\")}')
+ls = d.get('last_scan', {})
+if ls:
+    print(f'Cells:    {ls.get(\"cell_count\",0)}')
+" 2>/dev/null || echo "SDR provider not available"
+                ;;
+            scan)
+                band="${3:-}"
+                echo "Scanning SDR band${band:+: $band}..."
+                api POST "/cpip/sdr/scan" "${band:+{\"band\":\"$band\"}}" 2>/dev/null || echo "Scan requested"
+                ;;
+            spectrum)
+                api GET "/cpip/sdr/spectrum" 2>/dev/null || echo "Spectrum data not available"
+                ;;
+            capture)
+                secs="${3:-10}"
+                echo "Capturing IQ for ${secs}s..."
+                api POST "/cpip/sdr/capture" "{\"duration\":$secs}" 2>/dev/null || echo "Capture requested"
+                ;;
+            *)
+                die "Unknown sdr command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── ML Scorer ─────────────────────────────────────────────────────
+    assess)
+        case "${2:-status}" in
+            status)
+                echo "Threat Assessment:"
+                echo "---"
+                api GET "/cpip/scorer/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Score:    {d.get(\"current_score\",0)*100:.0f}%')
+print(f'Threat:   {d.get(\"threat_label\",\"?\")}')
+print(f'Mode:     {d.get(\"mode\",\"?\")}')
+print(f'Events:   {d.get(\"events_in_window\",0)} in window')
+" 2>/dev/null || echo "Scorer not available"
+                ;;
+            explain)
+                api GET "/cpip/scorer/explain" 2>/dev/null | python3 -c "
+import sys, json
+events = json.load(sys.stdin)
+for e in events:
+    print(f'  [{e.get(\"source\",\"?\")}] {e.get(\"heuristic\",\"?\")} {e.get(\"confidence\",0)*100:.0f}%  {e.get(\"detail\",\"\")[:60]}')
+" 2>/dev/null || echo "No data"
+                ;;
+            history)
+                api GET "/cpip/scorer/history" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "No history"
+                ;;
+            listen)
+                echo "Listening for threats..."
+                api GET "/cpip/scorer/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Listening mode: {d.get(\"mode\",\"?\")}')
+print(f'Threat level: {d.get(\"threat_label\",\"?\")}')
+print(f'Score: {d.get(\"current_score\",0)*100:.0f}%')
+" 2>/dev/null || echo "Scorer listening"
+                ;;
+            *)
+                die "Unknown assess command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Post-Quantum Crypto ────────────────────────────────────
+    crypto)
+        case "${2:-status}" in
+            pqc-status)
+                echo "PQC-SUCI Identity:"
+                echo "---"
+                api GET "/cpip/crypto" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'PQ KEM: {d.get(\"pq_kem\",\"?\")}')
+print(f'Timestamp validation: {d.get(\"timestamp_validation\")}')
+" 2>/dev/null || echo "PQC not available"
+                ;;
+            pqc-keys)
+                echo "PQC Key Status:"
+                echo "---"
+                api GET "/cpip/providers" 2>/dev/null | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+for p in data.get('providers', []):
+    if 'pqc' in p.get('name','').lower() or 'kem' in p.get('name','').lower():
+        print(f'  {p[\"name\"]}: {p.get(\"status\",\"?\")}')
+" 2>/dev/null || echo "No PQC key data"
+                ;;
+            pq-mesh)
+                case "${3:-status}" in
+                    status)
+                        echo "PQ Mesh Protocol:"
+                        echo "---"
+                        api GET "/cpip/mesh/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'PQ Mesh: {d.get(\"pq_mesh\", \"unknown\")}')
+" 2>/dev/null || echo "PQ mesh not available"
+                        ;;
+                    *)
+                        die "Unknown pq-mesh command: $3"
+                        ;;
+                esac
+                ;;
+            *)
+                die "Unknown crypto command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Sensors (Ambient/Biometric) ───────────────────────────────────
+    sensors)
+        case "${2:-status}" in
+            status)
+                echo "Ambient Sensors:"
+                echo "---"
+                api GET "/cpip/sensors/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+curr = d.get('current') or {}
+if curr:
+    for k, v in curr.items():
+        if k != 'timestamp':
+            print(f'  {k}: {v}')
+alerts = d.get('alerts', [])
+if alerts:
+    print(f'Alerts ({len(alerts)}):')
+    for a in alerts[-3:]:
+        print(f'  {a.get(\"message\",\"\")[:60]}')
+" 2>/dev/null || echo "Sensors not available"
+                ;;
+            log)
+                api GET "/cpip/sensors/log" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "No data"
+                ;;
+            calibrate)
+                api POST "/cpip/sensors/calibrate" "{}" 2>/dev/null || echo "Calibration requested"
+                ;;
+            *)
+                die "Unknown sensors command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Hardware / GPIO ───────────────────────────────────────────────
+    hardware)
+        case "${2:-status}" in
+            status)
+                echo "Hardware status:"
+                echo "---"
+                api GET "/cpip/hardware/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Available:  {d.get(\"available\",\"?\")}')
+print(f'GPIO init:  {d.get(\"initialized\",\"?\")}')
+print(f'Watchdog:   {d.get(\"watchdog\",\"?\")}')
+print(f'Pin map:    {d.get(\"pin_map\",{})}')
+" 2>/dev/null || echo "Hardware provider not available"
+                ;;
+            test)
+                pin="${3:-}"
+                [ -z "$pin" ] && die "Usage: cpip hardware test <pin>"
+                api POST "/cpip/hardware/test" "{\"pin\":$pin}" 2>/dev/null || echo "Test failed"
+                ;;
+            *)
+                die "Unknown hardware command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Field Operations ──────────────────────────────────────────────
+    field)
+        case "${2:-status}" in
+            status)
+                echo "Field Operations:"
+                echo "---"
+                api GET "/cpip/field/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Radio Silent: {d.get(\"radio_silent\",\"?\")}')
+print(f'Deadman:      {\"ARMED\" if d.get(\"deadman_armed\") else \"disarmed\"}')
+print(f'Deadman T-:   {d.get(\"deadman_remaining\",0):.0f}s')
+print(f'Geofence:     {d.get(\"geofence_points\",0)} pts')
+" 2>/dev/null || echo "Field ops not available"
+                ;;
+            radio-silence)
+                duration="${3:-0}"
+                api POST "/cpip/field/radio-silence" "{\"duration\":$duration}" 2>/dev/null || echo "Radio silence set"
+                echo "Radio silence ${duration:+for ${duration}s }activated"
+                ;;
+            deadman)
+                action="${3:-status}"
+                case "$action" in
+                    arm)
+                        api POST "/cpip/field/deadman" "{\"action\":\"arm\"}" 2>/dev/null
+                        echo "Deadman armed"
+                        ;;
+                    disarm)
+                        api POST "/cpip/field/deadman" "{\"action\":\"disarm\"}" 2>/dev/null
+                        echo "Deadman disarmed"
+                        ;;
+                    status)
+                        echo "Deadman status — check 'cpip field status'"
+                        ;;
+                    *)
+                        die "Unknown deadman action: $action"
+                        ;;
+                esac
+                ;;
+            *)
+                die "Unknown field command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Tamper Detection ──────────────────────────────────────────────
+    tamper)
+        case "${2:-status}" in
+            status)
+                echo "Tamper Detection:"
+                echo "---"
+                api GET "/cpip/tamper/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Events:  {d.get(\"events_total\",0)}')
+for e in d.get('recent', [])[:5]:
+    print(f'  [{e.get(\"type\",\"?\")}] {e.get(\"message\",\"\")[:60]}')
+" 2>/dev/null || echo "Tamper not available"
+                ;;
+            log)
+                api GET "/cpip/tamper/log" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "No events"
+                ;;
+            test)
+                api POST "/cpip/tamper/test" "{}" 2>/dev/null || echo "Test triggered"
+                ;;
+            *)
+                die "Unknown tamper command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Deception / Honeypot ──────────────────────────────────────────
+    deception)
+        case "${2:-status}" in
+            status)
+                echo "Deception & Honeypot:"
+                echo "---"
+                api GET "/cpip/deception/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Enabled:       {d.get(\"enabled\",\"?\")}')
+print(f'Chaff:         {d.get(\"chaff_intensity\",\"?\")}')
+print(f'Honeypots:      {d.get(\"honeypots_active\",0)} active')
+print(f'Connections:   {d.get(\"honeypot_connections\",0)} logged')
+" 2>/dev/null || echo "Deception not available"
+                ;;
+            honeypot)
+                api POST "/cpip/deception/honeypot-spawn" "{}" 2>/dev/null || echo "Honeypot spawned"
+                ;;
+            *)
+                die "Unknown deception command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── Modem Firmware ────────────────────────────────────────────────
+    modem)
+        case "${2:-status}" in
+            status)
+                echo "Modem status:"
+                echo "---"
+                api GET "/cpip/modem/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+fw = d.get('firmware', {})
+print(f'Model:       {fw.get(\"model\",\"?\")}')
+print(f'Revision:    {fw.get(\"revision\",\"?\")}')
+print(f'CVEs known:  {d.get(\"cves_found\",0)}')
+" 2>/dev/null || echo "Modem provider not available"
+                ;;
+            fw-check)
+                api POST "/cpip/modem/fw-check" "{}" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "Firmware check triggered"
+                ;;
+            cve-scan)
+                echo "Scanning CVEs for modem..."
+                api POST "/cpip/modem/cve-scan" "{}" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "CVE scan triggered"
+                ;;
+            *)
+                die "Unknown modem command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── SS7/Diameter ──────────────────────────────────────────────────
+    ss7)
+        case "${2:-status}" in
+            status)
+                echo "SS7 Monitor status:"
+                echo "---"
+                api GET "/cpip/ss7/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Enabled:  {d.get(\"enabled\",\"?\")}')
+print(f'Events:   {d.get(\"events\",0)}')
+print(f'Alerts:   {d.get(\"alerts\",0)}')
+" 2>/dev/null || echo "SS7 monitor not available"
+                ;;
+            log)
+                api GET "/cpip/ss7/log" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "No data"
+                ;;
+            *)
+                die "Unknown ss7 command: $2"
+                ;;
+        esac
+        ;;
+    diameter)
+        echo "Diameter status:"
+        api GET "/cpip/diameter/status" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "Diameter not available"
+        ;;
+
+    # ── Out-of-Band Channels ──────────────────────────────────────────
+    ob-channel)
+        case "${2:-list}" in
+            list)
+                echo "Out-of-Band Channels:"
+                echo "---"
+                api GET "/cpip/ob-channel/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+for ch in d.get('channels', []):
+    print(f'  {ch.get(\"name\",\"?\")}: {ch.get(\"desc\",\"?\")}  {\"✓\" if ch.get(\"enabled\") else \"·\"}  ({ch.get(\"bitrate\",\"?\")}, {ch.get(\"range\",\"?\")})')
+" 2>/dev/null || echo "OB channels not available"
+                ;;
+            send)
+                [ $# -lt 4 ] && die "Usage: cpip ob-channel send <channel> <peer> <message>"
+                channel="$3" peer="$4" msg="${5:-}"
+                api POST "/cpip/ob-channel/send" "{\"channel\":\"$channel\",\"peer\":\"$peer\",\"message\":\"$msg\"}" 2>/dev/null || echo "Send failed"
+                ;;
+            *)
+                die "Unknown ob-channel command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Power / Energy Forensics ──────────────────────────────────────
+    power)
+        case "${2:-status}" in
+            status)
+                echo "Power Monitor:"
+                echo "---"
+                api GET "/cpip/power/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Current:  {d.get(\"current_ma\",\"?\")} mA')
+print(f'Avg 1m:   {d.get(\"avg_1min\",\"?\")} mA')
+print(f'Samples:  {d.get(\"samples\",0)}')
+alerts = d.get('alerts', [])
+if alerts:
+    print(f'Drain alerts: {len(alerts)}')
+" 2>/dev/null || echo "Power monitor not available"
+                ;;
+            log)
+                mins="${3:-5}"
+                api GET "/cpip/power/log?minutes=$mins" 2>/dev/null | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+print(f'Samples: {len(data)}')
+if data:
+    vals = [d['ma'] for d in data if d.get('ma')]
+    if vals:
+        print(f'Min: {min(vals):.1f} mA  Max: {max(vals):.1f} mA  Avg: {sum(vals)/len(vals):.1f} mA')
+" 2>/dev/null || echo "No power data"
+                ;;
+            *)
+                die "Unknown power command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── EM Security / TEMPEST ─────────────────────────────────────────
+    em-sec)
+        case "${2:-status}" in
+            status)
+                echo "EM Security:"
+                echo "---"
+                api GET "/cpip/emsec/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Faraday cage:  {\"INTACT\" if d.get(\"faraday_intact\") else \"COMPROMISED\" if d.get(\"faraday_intact\") is False else \"?\"}')
+print(f'Jitter:        {d.get(\"timing_jitter_ms\",0)}ms')
+" 2>/dev/null || echo "EMSec not available"
+                ;;
+            scan)
+                api POST "/cpip/emsec/scan" "{}" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "Scan triggered"
+                ;;
+            faraday-test)
+                api POST "/cpip/emsec/faraday-test" "{}" 2>/dev/null || echo "Faraday test triggered"
+                ;;
+            *)
+                die "Unknown em-sec command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Carrier API ───────────────────────────────────────────────────
+    carrier)
+        case "${2:-status}" in
+            status)
+                echo "Carrier API status:"
+                echo "---"
+                api GET "/cpip/carrier/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Enabled:  {d.get(\"enabled\",\"?\")}')
+print(f'Webhook:  {\"registered\" if d.get(\"webhook_registered\") else \"not registered\"}')
+print(f'Carriers: {d.get(\"carriers\",{})}')
+print(f'Events:   {d.get(\"events_count\",0)}')
+" 2>/dev/null || echo "Carrier API not available"
+                ;;
+            register-webhook)
+                api POST "/cpip/carrier/register-webhook" "{}" 2>/dev/null || echo "Webhook registration triggered"
+                ;;
+            sim-change-history)
+                api GET "/cpip/carrier/history" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "No data"
+                ;;
+            *)
+                die "Unknown carrier command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Duress Detection ──────────────────────────────────────────────
+    duress)
+        case "${2:-status}" in
+            status)
+                echo "Duress Detection:"
+                echo "---"
+                api GET "/cpip/duress/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Active:     {d.get(\"active\",\"?\")}')
+print(f'Code set:   {d.get(\"code_configured\",\"?\")}')
+print(f'Behavioral: {d.get(\"behavioral\",\"?\")}')
+print(f'Panic pin:  {d.get(\"panic_pin\",\"?\")}')
+" 2>/dev/null || echo "Duress not available"
+                ;;
+            panic-delete)
+                echo "⚠  PANIC DELETE — wiping keys and rebooting!"
+                api POST "/cpip/duress/panic-delete" "{}" 2>/dev/null || echo "Panic delete triggered"
+                ;;
+            test)
+                echo "Testing duress response..."
+                api POST "/cpip/duress/test" "{}" 2>/dev/null || echo "Duress test triggered"
+                ;;
+            *)
+                die "Unknown duress command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Mesh Security ────────────────────────────────────────────────
+    mesh-security)
+        case "${2:-status}" in
+            status)
+                echo "Mesh Security:"
+                echo "---"
+                api GET "/cpip/mesh-security/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Peers known: {d.get(\"known_peers\",0)}')
+print(f'Threats:     {d.get(\"active_threats\",0)}')
+for t in d.get('threats', [])[:5]:
+    print(f'  [{t.get(\"type\",\"?\")}] {t.get(\"ip\",t.get(\"peer\",\"?\"))}')
+" 2>/dev/null || echo "Mesh security not available"
+                ;;
+            graph)
+                api GET "/cpip/mesh-security/graph" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "No graph data"
+                ;;
+            *)
+                die "Unknown mesh-security command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Evidence / Blockchain Notarization ────────────────────────────
+    evidence)
+        case "${2:-status}" in
+            status)
+                echo "Evidence Chain:"
+                echo "---"
+                api GET "/cpip/evidence/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Chain length: {d.get(\"chain_length\",0)}')
+print(f'Notarize:     {d.get(\"notarize_enabled\",\"?\")}')
+print(f'Method:       {d.get(\"chain_method\",\"?\")}')
+print(f'Dir:          {d.get(\"evidence_dir\",\"?\")}')
+" 2>/dev/null || echo "Evidence not available"
+                ;;
+            notarize)
+                eid="${3:-all}"
+                echo "Notarizing evidence $eid..."
+                api POST "/cpip/evidence/notarize" "{\"id\":\"$eid\"}" 2>/dev/null || echo "Notarize triggered"
+                ;;
+            verify)
+                [ $# -lt 3 ] && die "Usage: cpip evidence verify <id>"
+                api POST "/cpip/evidence/verify" "{\"id\":\"$3\"}" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "Verify failed"
+                ;;
+            *)
+                die "Unknown evidence command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Censorship Circumvention ──────────────────────────────────────
+    circumvention)
+        case "${2:-status}" in
+            status)
+                echo "Censorship Circumvention:"
+                echo "---"
+                api GET "/cpip/circumvention/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Enabled:     {d.get(\"enabled\",\"?\")}')
+print(f'Mode:        {d.get(\"active_mode\",\"?\")}')
+print(f'Modes avail: {\", \".join(d.get(\"available_modes\",[]))}')
+print(f'Front:       {d.get(\"front_domain\",\"?\")}')
+" 2>/dev/null || echo "Circumvention not available"
+                ;;
+            mode)
+                [ $# -lt 3 ] && die "Usage: cpip circumvention mode <https|dns|quic|meek|snowflake>"
+                api POST "/cpip/circumvention/mode" "{\"mode\":\"$3\"}" 2>/dev/null || echo "Mode change failed"
+                ;;
+            *)
+                die "Unknown circumvention command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Air-Gapped Channels ───────────────────────────────────────────
+    airgap)
+        case "${2:-status}" in
+            status)
+                echo "Air-Gapped Channels:"
+                echo "---"
+                api GET "/cpip/airgap/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Camera:  {d.get(\"camera\",\"?\")}')
+print(f'Audio:   {d.get(\"audio_device\",\"?\")}')
+print(f'NFC:     {d.get(\"nfc_device\",\"?\")}')
+print(f'Modes:   {\", \".join(d.get(\"modes\",[]))}')
+" 2>/dev/null || echo "Airgap not available"
+                ;;
+            qr-send)
+                [ $# -lt 3 ] && die "Usage: cpip airgap qr-send <message>"
+                api POST "/cpip/airgap/qr-send" "{\"data\":\"$3\"}" 2>/dev/null || echo "QR send triggered"
+                ;;
+            audio-tx)
+                [ $# -lt 3 ] && die "Usage: cpip airgap audio-tx <message>"
+                api POST "/cpip/airgap/audio-tx" "{\"message\":\"$3\"}" 2>/dev/null || echo "Audio TX triggered"
+                ;;
+            nfc-pair)
+                [ $# -lt 3 ] && die "Usage: cpip airgap nfc-pair <peer_id>"
+                api POST "/cpip/airgap/nfc-pair" "{\"peer\":\"$3\"}" 2>/dev/null || echo "NFC pair triggered"
+                ;;
+            qr-sync)
+                echo "QR Sync:"
+                echo "---"
+                api GET "/cpip/airgap/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f\"Modes: {\", \".join(d.get(\"modes\",[]))}\")
+print(\"QR Sync: active\")
+" 2>/dev/null || echo "QR sync not available"
+                ;;
+            *)
+                die "Unknown airgap command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Device Hygiene / Anti-Stalkerware ─────────────────────────────
+    hygiene)
+        case "${2:-status}" in
+            status)
+                echo "Device Hygiene:"
+                echo "---"
+                api GET "/cpip/hygiene/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Enabled:    {d.get(\"enabled\",\"?\")}')
+res = d.get('results') or {}
+if res:
+    print(f'Stalkerware: {res.get(\"stalkerware\",0)} found')
+    print(f'FS changes:  {res.get(\"fs_changes\",0)}')
+    print(f'DIAG ports:  {res.get(\"open_diag\",0)} open')
+" 2>/dev/null || echo "Hygiene not available"
+                ;;
+            scan)
+                echo "Full hygiene scan..."
+                api POST "/cpip/hygiene/scan" "{}" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "Scan triggered"
+                ;;
+            quarantine)
+                [ $# -lt 3 ] && die "Usage: cpip hygiene quarantine <process_name>"
+                api POST "/cpip/hygiene/quarantine" "{\"process\":\"$3\"}" 2>/dev/null || echo "Quarantine failed"
+                ;;
+            *)
+                die "Unknown hygiene command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Device Hygiene / Anti-Stalkerware ─────────────────────────────
+    hygiene)
+        case "${2:-status}" in
+            status)
+                echo "Device Hygiene:"
+                echo "---"
+                api GET "/cpip/hygiene/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Enabled:    {d.get(\"enabled\",\"?\")}')
+res = d.get('results') or {}
+if res:
+    print(f'Stalkerware: {res.get(\"stalkerware\",0)} found')
+    print(f'FS changes:  {res.get(\"fs_changes\",0)}')
+    print(f'DIAG ports:  {res.get(\"open_diag\",0)} open')
+" 2>/dev/null || echo "Hygiene not available"
+                ;;
+            scan)
+                echo "Full hygiene scan..."
+                api POST "/cpip/hygiene/scan" "{}" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "Scan triggered"
+                ;;
+            quarantine)
+                [ $# -lt 3 ] && die "Usage: cpip hygiene quarantine <process_name>"
+                api POST "/cpip/hygiene/quarantine" "{\"process\":\"$3\"}" 2>/dev/null || echo "Quarantine failed"
+                ;;
+            *)
+                die "Unknown hygiene command: $2"
+                ;;
+        esac
+        ;;
+
+    # ── Threat Intelligence / Global Intel ─────────────────────────────
+    intel)
+        case "${2:-status}" in
+            status)
+                echo "Global Threat Intelligence:"
+                echo "---"
+                api GET "/cpip/intel/status" 2>/dev/null | python3 -c "
+import sys, json
+d = json.load(sys.stdin)
+print(f'Sharing:    {d.get(\"enabled\",\"?\")}')
+print(f'Sightings:  {d.get(\"sightings_count\",0)}')
+print(f'Cells:      {d.get(\"unique_cells\",0)}')
+peers = d.get('peer_reports', 0)
+print(f'Peer reps:  {peers}')
+" 2>/dev/null || echo "Intel not available"
+                ;;
+            map)
+                api GET "/cpip/intel/map" 2>/dev/null | python3 -c "
+import sys, json
+features = json.load(sys.stdin)
+print(f'Threats mapped: {len(features)}')
+for f in features[:10]:
+    print(f'  {f.get(\"cell_hash\",\"?\")[:12]}... @ {f.get(\"lat\",\"?\")},{f.get(\"lon\",\"?\")}  ({f.get(\"count\",0)} reports)')
+" 2>/dev/null || echo "No map data"
+                ;;
+            share)
+                action="${3:-status}"
+                if [ "$action" = "on" ]; then
+                    export CPIP_THREAT_SHARING=1
+                    echo "Threat sharing enabled"
+                elif [ "$action" = "off" ]; then
+                    export CPIP_THREAT_SHARING=0
+                    echo "Threat sharing disabled"
+                else
+                    echo "Usage: cpip intel share on|off"
+                fi
+                ;;
+            risk-score)
+                [ $# -lt 4 ] && die "Usage: cpip intel risk-score <mcc> <mnc>"
+                api GET "/cpip/intel/risk-score?mcc=$3&mnc=$4" 2>/dev/null | python3 -m json.tool 2>/dev/null || echo "No data"
+                ;;
+            *)
+                die "Unknown intel command: $2\nSee 'cpip help' for usage."
+                ;;
+        esac
+        ;;
+
+    # ── v6 Build Manager ──────────────────────────────────────────────
+    v6-build)
+        python3 v6-build.py "${@:2}"
+        ;;
+
+    # ── Help ────────────────────────────────────────────────────────────
+    help|--help|-h)
+        usage
+        ;;
+
+    *)
+        die "Unknown command: $1\nRun 'cpip help' for usage."
+        ;;
+esac

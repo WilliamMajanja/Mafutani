@@ -1,0 +1,48 @@
+
+[:python_version < "3.12"]
+cryptography<45.0.0,>=42.0.0
+
+[:python_version >= "3.12"]
+cryptography>=49.0.0
+
+[all]
+opentui>=0.1.2
+rich>=15.0.0
+pkcs11>=1.0.4
+pqcrypto>=0.4.0
+
+[all:python_version < "3.12"]
+numpy<2.0.0,>=1.26.0
+
+[all:python_version >= "3.12"]
+numpy>=2.5.1
+
+[cli]
+rich>=15.0.0
+
+[hsm]
+pkcs11>=1.0.4
+
+[pqc-accelerated]
+
+[pqc-accelerated:python_version < "3.12"]
+numpy<2.0.0,>=1.26.0
+
+[pqc-accelerated:python_version >= "3.12"]
+numpy>=2.5.1
+
+[pqc-standard]
+pqcrypto>=0.4.0
+
+[test]
+pytest>=8.0.0
+pqcrypto>=0.4.0
+
+[test:python_version < "3.12"]
+numpy<2.0.0,>=1.26.0
+
+[test:python_version >= "3.12"]
+numpy>=2.5.1
+
+[tui]
+opentui>=0.1.2

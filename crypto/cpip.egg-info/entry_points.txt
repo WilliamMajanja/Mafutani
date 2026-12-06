@@ -1,0 +1,5 @@
+[console_scripts]
+cpip-cw = b4dm4n_cw:main
+cpip-gui = cpip_gui:main
+cpip-server = server:main
+cpip-tui = cpip_tui:main
