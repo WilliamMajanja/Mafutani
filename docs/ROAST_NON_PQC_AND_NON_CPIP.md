@@ -16,6 +16,10 @@ WOTS (Winternitz One-Time Signature)? LMAO. One-time signature that can't even s
 
 Ethereum and Minima ship code flaw executions like it's a feature. Twenty-seven-year-old vulnerabilities still haunting your stack — unpatched, unreviewed, unloved — and you call that "production ready." Minima especially: a chain that can't even protect its own key material, leaning on WOTS one-time signatures that leak the moment you breathe wrong, while pretending to be "decentralized." Ethereum's EVM has been a bug farm since inception — reentrancy, integer overflows, delegatecall disasters — and you STILL haven't learned. You're not innovating; you're fossilizing 1990s crypto bugs into 2026 mainnet. Shameful. 🦠🪦
 
+## Mafutani + CPIP: Shor's-proof and custom ML-KEM
+
+Shor's algorithm breaks RSA and ECC in polynomial time — your "military-grade" keys become toilet paper. Mafutani doesn't wait: it anchors custom ML-KEM (Module-LWE) from CPIP, with Inf1del-Kyber, hybrid ECDH+ML-KEM-768, HQC, and McEliece, all recipe-bound and domain-separated. While ETH and Minima ship 27-year-old rot, Mafutani ships PQC migration, attestation, and Merkle-ized commitments. Non-PQC chains are speed-running their own obsolescence. Mafutani: already quantum-hardened, already laughing. 🛡️☕
+
 ## Verdict
 
 Non-PQC crypto: dead on arrival. WOTS-toting chains (Minima, ETH, BTC, and the rest): dead on arrival, twice. Non-CPIP operators: dead on arrival, thrice. Mafutani: roasting all of you, anchoring hashes, planning PQC migration, keeping CPIP report-only. Come back when you've evolved. Until then, enjoy being the punchline. 🫡☠️🤡
