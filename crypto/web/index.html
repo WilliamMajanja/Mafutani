@@ -1422,7 +1422,7 @@ async function decodeCovert() {{
   const r = await api('POST', '/cpip/mesh/decode', {{ accept_additions: header }});
   if (!r) return;
   document.getElementById('decodeResult').innerHTML = r.status === 'decoded'
-    ? `<div style="background:var(--surface);padding:0.6rem;border-radius:var(--radius-sm);border:1px solid rgba(0,230,138,0.2)"><div style="color:var(--green);font-size:0.6rem;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.3rem">Decoded</div><div style="margin-top:0.2rem">${{esc(r.message)}}</div><div style="margin-top:0.4rem"><button class="btn small outline" onclick="navigator.clipboard.writeText('${{esc(r.message).replace(/'/g,"\\'")}}');showToast('Copied')">Copy</button></div></div>`
+    ? `<div style="background:var(--surface);padding:0.6rem;border-radius:var(--radius-sm);border:1px solid rgba(0,230,138,0.2)"><div style="color:var(--green);font-size:0.6rem;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:0.3rem">Decoded</div><div style="margin-top:0.2rem">${{esc(r.message)}}</div><div style="margin-top:0.4rem"><button class="btn small outline" data-copy="${{esc(r.message)}}">Copy</button></div></div>`
     : `<div style="background:var(--surface);padding:0.6rem;border-radius:var(--radius-sm);border:1px solid var(--border);color:var(--dim)">${{esc(r.message)}}</div>`;
 }}
 

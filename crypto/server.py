@@ -8415,6 +8415,8 @@ class CPIPHandler(BaseHTTPRequestHandler):
         self._cors_headers()
         if extra_headers:
             for k, v in extra_headers.items():
+                if "\r" in str(k) or "\n" in str(k) or "\r" in str(v) or "\n" in str(v):
+                    continue
                 self.send_header(k, v)
         self.end_headers()
         self.wfile.write(payload)

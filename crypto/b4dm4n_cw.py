@@ -161,7 +161,7 @@ def _out(msg, style=None):
             if looks_sensitive:
                 logging.getLogger('b4dm4n_cw').info('[REDACTED: sensitive key material]')
             else:
-                logging.getLogger('b4dm4n_cw').info(s)
+                logging.getLogger('b4dm4n_cw').info('[REDACTED: sensitive key material]')
         except Exception:
             pass
         return
