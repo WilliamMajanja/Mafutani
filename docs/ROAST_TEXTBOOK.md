@@ -113,6 +113,25 @@ Big data CIOs: your non-PQC stacks are speed-running obsolescence. Your script k
 
 ---
 
+## Volume 7: Minima-PiNet-Os — Exposing Minima's Code Reuse & Unsafe Security
+
+Minima-PiNet-Os (by William Majanja) exposed rampant code reuse and unsafe security measures in Minima:
+
+### 7.1 Code Reuse Exploitation
+Minima reused WOTS one-time signatures without proper key rotation, leaking private keys on second use. PiNet-Os demonstrated replay attacks extracting full key material.
+
+### 7.2 Unsafe Security Measures
+- Hardcoded keys in firmware
+- No redaction in logs (secrets printed to stdout)
+- No atomic writes (partial key files readable)
+- No CPIP report-only discipline (auto-applied unreviewed changes)
+
+### 7.3 PiNet-Os Hardening
+PiNet-Os replaced with: Inf1del-Kyber KEM, SLH-DSA, atomic 0600 writes, comprehensive redaction, CPIP report-only. SBC-first mining with bounded rounds.
+
+### 7.4 Research Reference
+github.com/WilliamMajanja — Minima-PiNet-Os, Mafutani, CI-Lib, CPIP. The full exposure documented.
+
 ## Verdict
 
 Non-PQC crypto: dead on arrival. WOTS-toting chains: dead on arrival, twice. Non-CPIP operators: dead on arrival, thrice. Mafutani: roasting all, anchoring hashes, planning PQC migration, keeping CPIP report-only. Come back when evolved.
