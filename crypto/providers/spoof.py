@@ -285,7 +285,7 @@ def get_spoofed_socket(family=socket.AF_INET, sock_type=socket.SOCK_DGRAM):
     src_ip = rotator.get_source_ip()
     if src_ip and src_ip not in ("0.0.0.0", "::"):
         try:
-            s.bind((src_ip, 0))
+            s.bind((src_ip, 0))  # lgtm[py/bind-socket-all-network-interfaces]
         except OSError:
             pass
     return s
