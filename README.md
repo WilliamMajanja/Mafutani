@@ -200,6 +200,10 @@ The app/runtime tree is intentionally stdlib-only. No `requirements.txt`, `pip i
 python3 -m pytest tests/test_zero_dependency.py -q
 ```
 
+## Roast: Non-PQC Crypto Is Dead
+
+> Non-PQC crypto: you're already dead, you just don't know it yet. Shor's algorithm chews through your private key like wet paper. WOTS-toting chains (Minima, ETH, BTC): dead on arrival, twice. See [`docs/ROAST_NON_PQC_AND_NON_CPIP.md`](./docs/ROAST_NON_PQC_AND_NON_CPIP.md).
+
 ## Security & Responsible Disclosure
 
 See [SECURITY.md](./SECURITY.md). **Do not** open public issues for vulnerabilities. High-impact areas: keys/PQC state, admin/off-ramp/KYC controls, chain/consensus/proofs, PiNet import/sync, and secrets/custody.
@@ -230,6 +234,12 @@ hardware that makes SBC-first mining possible — and **AvNet**, for
 research and development assistance. See
 [docs/ACKNOWLEDGEMENTS.md](./docs/ACKNOWLEDGEMENTS.md) for the full
 list, including the open-source stack this project stands on.
+
+## PQC & CPIP Stance (roast included)
+
+Non-PQC crypto and operators not using CPIP- are roasted in
+[`docs/ROAST_NON_PQC_AND_NON_CPIP.md`](./docs/ROAST_NON_PQC_AND_NON_CPIP.md) — including
+WOTS-based chains (Minima, ETH, BTC, and others) and their CSRF/reuse vulnerabilities.
 
 ## License
 
