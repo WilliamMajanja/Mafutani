@@ -8,16 +8,20 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+# Set to the deployed repo path on this node (e.g. /home/administrator/mafutani or /home/pi/mafutani).
 WorkingDirectory=/home/pi/mafutani
 ExecStart=/usr/bin/python3 app.py
 Restart=on-failure
 RestartSec=5
+Environment=PYTHONUNBUFFERED=1
 Environment=PORT=8000
 Environment=MAFUTANI_TICKS_ENABLED=1
-Environment=MAFUTANI_TICKS_SOURCE=sim
-Environment=MAFUTANI_TICKS_STORE=questdb
-Environment=MAFUTANI_QUESTDB_ILP_URL=http://127.0.0.1:9000/write?db=mafutani
-# Environment=MAFUTANI_TICKS_SYMBOLS=BTCUSD,ETHUSD,EURUSD
+# Live public feed (no keys). Use "sim" only for offline/dev.
+Environment=MAFUTANI_TICKS_SOURCE=coinbase
+Environment=MAFUTANI_TICKS_SYMBOLS=BTCUSD,ETHUSD,BTCUSDT,ETHUSDT,USDT,SOLUSD,XRPUSD,DOGEUSD,ADAUSD,LTCUSD,LINKUSD,AVAXUSD,DOTUSD,BCHUSD,MFTUSD
+# Stdlib SQLite store works without QuestDB; switch to questdb when running the edge compose stack.
+Environment=MAFUTANI_TICKS_STORE=sqlite
+# Environment=MAFUTANI_QUESTDB_ILP_URL=http://127.0.0.1:9000/write?db=mafutani
 # Environment=MAFUTANI_CHECKPOINT_URL=https://mafutani.org/api/stream/checkpoints
 # Environment=MAFUTANI_CHECKPOINT_TOKEN=...
 

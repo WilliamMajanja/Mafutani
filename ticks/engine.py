@@ -44,7 +44,6 @@ class TickEngine:
         self.scorer = MicrostructureScorer() if signals else None
         self._stop = threading.Event()
         self._thread = None
-        self._pump_sub = self.hub.subscribe("__engine__", capacity=65536)
         self.started_at = None
         self.stopped_at = None
         self._consumed = 0

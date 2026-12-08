@@ -199,6 +199,12 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(tr.classify(_tick(sequence=9)), "gap")
         self.assertEqual(tr.classify(_tick(sequence=2)), "reset")
         self.assertEqual(tr.classify(_tick(sequence=None)), "unseq")
+        # Non-contiguous venues (e.g. coinbase): forward jumps are not gaps
+        tr2 = SequenceTracker()
+        self.assertEqual(tr2.classify(_tick(sequence=1, venue="coinbase")), "ok")
+        self.assertEqual(tr2.classify(_tick(sequence=5, venue="coinbase")), "ok")
+        self.assertEqual(tr2.classify(_tick(sequence=5, venue="coinbase")), "dup")
+        self.assertEqual(tr2.classify(_tick(sequence=4, venue="coinbase")), "reset")
 
 
 class HubTests(unittest.TestCase):

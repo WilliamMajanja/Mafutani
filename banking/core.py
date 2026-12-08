@@ -1,6 +1,7 @@
 """Banking module: tenants, RBAC, audit, compliance, reconciliation (stdlib)."""
 from __future__ import annotations
 
+from collections import deque
 import json
 import time
 import uuid
@@ -12,7 +13,7 @@ ROLES = ("viewer", "operator", "approver", "admin", "auditor", "compliance")
 class BankingModule:
     def __init__(self):
         self.tenants = {}
-        self.audit = []
+        self.audit = deque(maxlen=10000)  # bound to avoid unbounded memory growth
         self.reconciliations = {}
 
     def create_tenant(self, name, tier="standard", country=None):
@@ -55,7 +56,7 @@ class BankingModule:
         return rec
 
     def audit_export(self, tenant=None, limit=1000):
-        rows = self.audit
+        rows = list(self.audit)
         if tenant:
             rows = [r for r in rows if r.get("tenant") == tenant]
         return rows[-limit:]

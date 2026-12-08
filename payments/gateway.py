@@ -48,20 +48,21 @@ class PaymentGateway:
         self.payments = {}
 
     def available_providers(self):
-        return [p for p in ("stripe", "paypal", "wise", "mpesa", "razorpay",
-                            "crypto", "coinbase", "mafutani_chain")
-                if os.environ.get(p.upper() + "_API_KEY") or p in
-                ("mpesa", "crypto", "mafutani_chain")]
+        avail = set()
+        for p in ("stripe", "paypal", "wise", "razorpay", "coinbase"):
+            if os.environ.get(p.upper() + "_API_KEY"):
+                avail.add(p)
+        # dev/always-on (explicit single source of truth)
+        avail.update({"mpesa", "crypto", "mafutani_chain"})
+        return avail
 
     def route(self, currency, amount, country=None):
         cur = str(currency).upper()
         candidates = ROUTING_TABLE.get(cur, ["stripe", "wise"])
-        # filter to available
-        avail = set(self.available_providers())
+        avail = self.available_providers()
         for c in candidates:
-            if c in avail or c in ("mpesa", "crypto", "mafutani_chain"):
+            if c in avail:
                 return PaymentRoute(c, cur, amount)
-        # fallback
         return PaymentRoute(candidates[0], cur, amount)
 
     def fx_convert(self, amount, src, dst):

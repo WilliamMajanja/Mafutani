@@ -16,6 +16,8 @@ class IoTModule:
         self.telemetry = {}
 
     def register_device(self, device_id, kind, pubkey=None, metadata=None):
+        if device_id in self.devices:
+            raise ValueError("device already registered")
         rec = {"id": device_id, "kind": kind, "pubkey": pubkey,
                "metadata": metadata or {}, "registered_at": int(time.time()),
                "status": "active"}
@@ -26,10 +28,13 @@ class IoTModule:
         dev = self.devices.get(device_id)
         if not dev:
             return {"ok": False, "reason": "unknown device"}
+        if signature is None or (isinstance(signature, str) and signature.strip() == ""):
+            return {"ok": False, "reason": "signature required", "device": device_id,
+                    "nonce": nonce, "attested_at": int(time.time())}
         # HMAC-based attestation (replace with device cert/PQC in prod)
         msg = (device_id + "|" + str(nonce)).encode()
         expected = hmac.new(self.secret.encode(), msg, hashlib.sha256).hexdigest()
-        ok = (signature == expected) if signature is not None else True
+        ok = hmac.compare_digest(expected, str(signature))
         return {"ok": ok, "device": device_id, "nonce": nonce,
                 "attested_at": int(time.time())}
 

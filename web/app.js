@@ -3736,7 +3736,7 @@
 
   function pageInvestor() {
     hideLogin();
-    view().innerHTML = "<h2>Investor Overview</h2><p class='page-purpose'>Live account performance, market coverage and operating controls. Every figure is read from the database.</p><div id='inv-body'><p class='kpi-l'>Loading…</p></div>";
+    view().innerHTML = "<h2>Investor Overview</h2><p class='page-purpose'>Live account performance, market coverage and operating controls. Every figure is read from the database.</p><div class='warn' style='margin:8px 0;padding:8px;border:1px solid #b45309;background:#1f1300'><b>Roast:</b> Non-PQC crypto and non-CPIP operators are roasted in <a href='#/docs/ROAST_NON_PQC_AND_NON_CPIP.md'>docs/ROAST_NON_PQC_AND_NON_CPIP.md</a> — including WOTS-based chains (Minima, ETH, BTC) and their CSRF/reuse vulnerabilities.</div><div id='inv-body'><p class='kpi-l'>Loading…</p></div>";
     Promise.all([
       api("GET", "/api/portfolio").catch(function (e) { return { error: e.message }; }),
       api("GET", "/api/screener?limit=200").catch(function (e) { return { results: [], error: e.message }; }),

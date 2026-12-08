@@ -190,6 +190,13 @@ class SequenceTracker:
     gateway, never used to *drop* ticks: a gappy stream is still a price.
     """
 
+    # Venues whose `sequence` is contiguous per delivered message, so a
+    # forward jump means real missed messages. Live exchange feeds (e.g.
+    # Coinbase matching-engine sequence) increment on book events, not
+    # per delivered message, so jumps are normal and must not be counted
+    # as gaps; we still detect duplicates/resets for those venues.
+    CONTIGUOUS_SEQUENCE_VENUES = {"sim", "replay", "poll"}
+
     def __init__(self):
         self._last = {}
 
@@ -208,8 +215,12 @@ class SequenceTracker:
             self._last[key] = seq
             return "reset"
         if seq > last + 1:
-            gap = seq - last - 1
             self._last[key] = seq
+            venue = str(tick.get("venue") or "").strip().lower()
+            if venue not in self.CONTIGUOUS_SEQUENCE_VENUES:
+                # Non-contiguous venue sequence: advance baseline without
+                # flagging a false gap.
+                return "ok"
             return "gap"
         self._last[key] = seq
         return "ok"

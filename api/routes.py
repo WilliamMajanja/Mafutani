@@ -4115,13 +4115,17 @@ class Router:
             return _err(h, "status failed: {}".format(e), 500)
 
     def _banking_tenant_create(self, conn, h):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
         data, err = _read_json(h)
         if err:
             return _err(h, err)
         data = data or {}
         try:
             from banking.core import BankingModule
-            # module-level singleton-ish via app state not available; create fresh
             bm = BankingModule()
             rec = bm.create_tenant(data.get("name", "bank"), data.get("tier", "standard"),
                                    data.get("country"))
@@ -4130,6 +4134,11 @@ class Router:
             return _err(h, "tenant create failed: {}".format(e), 500)
 
     def _banking_compliance(self, conn, h):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
         data, err = _read_json(h)
         if err:
             return _err(h, err)
@@ -4144,6 +4153,11 @@ class Router:
             return _err(h, "compliance failed: {}".format(e), 500)
 
     def _banking_reconcile(self, conn, h):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
+        if not self._require_csrf(conn, h, sess):
+            return True
         data, err = _read_json(h)
         if err:
             return _err(h, err)
@@ -4158,6 +4172,9 @@ class Router:
             return _err(h, "reconcile failed: {}".format(e), 500)
 
     def _banking_audit(self, conn, h):
+        user, sess = self._require_user(conn, h)
+        if user is None:
+            return True
         qs = getattr(h, "path", "") or ""
         try:
             from urllib.parse import parse_qs, urlparse
@@ -4165,7 +4182,9 @@ class Router:
             tenant = (q.get("tenant") or [None])[0]
             limit = int((q.get("limit") or ["1000"])[0])
         except Exception:
-            tenant = None; limit = 1000
+            tenant = None
+            limit = 1000
+        # TODO: enforce tenant scoping when user->tenant mapping is available
         try:
             from banking.core import BankingModule
             bm = BankingModule()
@@ -4184,6 +4203,8 @@ class Router:
             rec = m.register_device(data.get("device_id"), data.get("kind", "sensor"),
                                     data.get("pubkey"), data.get("metadata"))
             return _send_json(h, rec, 201)
+        except ValueError as e:
+            return _err(h, str(e), 409)
         except Exception as e:
             return _err(h, "register failed: {}".format(e), 500)
 
@@ -4195,9 +4216,10 @@ class Router:
         try:
             from iot.core import IoTModule
             m = IoTModule()
-            # device must be registered in this instance; best-effort
-            m.register_device(data.get("device_id"), data.get("kind", "sensor"))
-            res = m.ingest_telemetry(data.get("device_id"), data.get("payload", {}),
+            device_id = data.get("device_id")
+            if not device_id or device_id not in m.devices:
+                return _err(h, "unknown device; register first", 404)
+            res = m.ingest_telemetry(device_id, data.get("payload", {}),
                                      data.get("signature"))
             return _send_json(h, res, 201 if res.get("ok") else 400)
         except Exception as e:
@@ -4211,8 +4233,10 @@ class Router:
         try:
             from iot.core import IoTModule
             m = IoTModule()
-            m.register_device(data.get("device_id"), data.get("kind", "sensor"))
-            res = m.attestation(data.get("device_id"), data.get("nonce"),
+            device_id = data.get("device_id")
+            if not device_id or device_id not in m.devices:
+                return _err(h, "unknown device; register first", 404)
+            res = m.attestation(device_id, data.get("nonce"),
                                 data.get("signature"))
             return _send_json(h, res)
         except Exception as e:
